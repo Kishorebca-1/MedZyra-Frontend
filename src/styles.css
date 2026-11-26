@@ -1,0 +1,84 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap');
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: 'DM Sans', sans-serif;
+  --font-serif: 'Instrument Serif', serif;
+  --font-mono: 'DM Mono', monospace;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { min-width: 320px; background: #f7faf8; font-family: 'DM Sans', sans-serif; }
+  button, a, input, textarea { outline-color: #0c765f; }
+  button { cursor: pointer; }
+}
+
+.scan-corners {
+  position: absolute;
+  inset: 42px;
+  background:
+    linear-gradient(#79d1b6, #79d1b6) 0 0 / 36px 3px no-repeat,
+    linear-gradient(#79d1b6, #79d1b6) 0 0 / 3px 36px no-repeat,
+    linear-gradient(#79d1b6, #79d1b6) 100% 0 / 36px 3px no-repeat,
+    linear-gradient(#79d1b6, #79d1b6) 100% 0 / 3px 36px no-repeat,
+    linear-gradient(#79d1b6, #79d1b6) 0 100% / 36px 3px no-repeat,
+    linear-gradient(#79d1b6, #79d1b6) 0 100% / 3px 36px no-repeat,
+    linear-gradient(#79d1b6, #79d1b6) 100% 100% / 36px 3px no-repeat,
+    linear-gradient(#79d1b6, #79d1b6) 100% 100% / 3px 36px no-repeat;
+}
+
+.scan-line {
+  position: absolute;
+  left: 48px;
+  right: 48px;
+  height: 1px;
+  background: #79d1b6;
+  box-shadow: 0 0 12px #79d1b6;
+  animation: scan 2.4s ease-in-out infinite;
+}
+
+@keyframes scan {
+  0%, 100% { top: 56px; opacity: .5; }
+  50% { top: 205px; opacity: 1; }
+}
+
+.summary-label {
+  margin-bottom: .3rem;
+  font-size: .56rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: #6f8880;
+}
+
+.source-tag {
+  border-radius: 999px;
+  background: #eef5f2;
+  padding: .35rem .65rem;
+  font-size: .55rem;
+  font-weight: 700;
+  color: #527168;
+}
+
+.figma-custom-code-fragment {
+  display: contents;
+}
+
+.figma-bypass-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 2147483647;
+  transform: translateY(-150%);
+  border-radius: 6px;
+  background: #111827;
+  color: #fff;
+  padding: 8px 12px;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  text-decoration: none;
+}
+
+.figma-bypass-link:focus {
+  transform: translateY(0);
+}
