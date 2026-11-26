@@ -74,6 +74,23 @@ export async function requestPasswordReset(email) {
   }
 }
 
+export async function resetPatientPassword(token, password) {
+  if (!token) return { ok: false, error: 'This password reset link is missing or invalid.' }
+  if (typeof password !== 'string' || password.length < 8) {
+    return { ok: false, error: 'Use at least 8 characters for your password.' }
+  }
+
+  try {
+    const payload = await apiRequest('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, password }),
+    })
+    return { ok: true, message: payload.message || 'Password reset. You can now sign in.' }
+  } catch (error) {
+    return { ok: false, error: error.message || 'Unable to reset your password.' }
+  }
+}
+
 export async function sendPatientOtp(identifier) {
   const clean = String(identifier || '').trim()
   if (!clean) {

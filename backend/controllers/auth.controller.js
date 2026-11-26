@@ -284,6 +284,7 @@ const register = async (req, res) => {
             .insert({
                 auth_user_id: authUserId,
                 full_name: fullName,
+                role,
                 phone: phone || null,
                 email: email || null,
                 date_of_birth: dateOfBirth || null,
@@ -412,6 +413,11 @@ const login = async (req, res) => {
         });
 
         if (authError || !authData?.user) {
+            console.warn("Password sign-in rejected by Supabase Auth:", {
+                code: authError?.code || null,
+                status: authError?.status || null,
+                message: authError?.message || "No user returned",
+            });
             return res.status(401).json({
                 success: false,
                 message: "Invalid email or password",
@@ -427,6 +433,7 @@ const login = async (req, res) => {
         if (userError) throw userError;
 
         if (!user) {
+            console.error("Password sign-in succeeded, but no public.users profile is linked to the Auth user.");
             return res.status(401).json({
                 success: false,
                 message: "Invalid email or password",

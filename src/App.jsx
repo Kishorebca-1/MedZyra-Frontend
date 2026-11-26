@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import MedZyraWorkflow from '@/components/MedZyraWorkflow'
 import NotFound from '@/components/NotFound'
+import PasswordReset from '@/components/PasswordReset'
 import { getCurrentPatient } from '@/lib/auth-actions'
 
 export default function App() {
@@ -54,6 +55,10 @@ export default function App() {
       return null
     }
     return <MedZyraWorkflow initialUser={currentUser} initialScreen="doctor" onNavigate={navigate} />
+  }
+
+  if (pathname === '/reset-password') {
+    return <PasswordReset onGoHome={() => navigate('/')} />
   }
 
   return <NotFound onGoHome={() => navigate('/')} />

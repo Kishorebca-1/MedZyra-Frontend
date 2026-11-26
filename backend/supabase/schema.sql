@@ -9,6 +9,7 @@ create table if not exists public.users (
     id uuid primary key default gen_random_uuid(),
     auth_user_id uuid not null unique references auth.users(id) on delete cascade,
     full_name text not null,
+    role text not null default 'patient' check (role in ('patient', 'doctor', 'admin')),
     phone text unique,
     email text unique,
     date_of_birth date,
