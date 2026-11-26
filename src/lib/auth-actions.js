@@ -25,7 +25,14 @@ function normalizeUser(data, fallbackRole = 'patient') {
 
 export function getCurrentPatient() {
   try {
-    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY)
+    let raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY)
+    if (!raw) {
+      raw = window.localStorage.getItem(SESSION_STORAGE_KEY)
+      if (raw) {
+        window.sessionStorage.setItem(SESSION_STORAGE_KEY, raw)
+        window.localStorage.removeItem(SESSION_STORAGE_KEY)
+      }
+    }
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (!parsed || !parsed.id) return null
@@ -50,7 +57,7 @@ export async function loginPatient(formData, expectedRole = 'patient') {
     })
     const user = normalizeUser(payload.data, expectedRole)
     setAccessToken(payload.data?.accessToken || payload.data?.token || '')
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
     return { ok: true, user }
   } catch (error) {
     return { ok: false, error: error.message || 'Invalid email or password.' }
@@ -122,7 +129,7 @@ export async function verifyPatientOtp(identifier, otp, role = 'patient') {
     })
     const user = normalizeUser(payload.data, role)
     setAccessToken(payload.data?.accessToken || payload.data?.token || '')
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
     return { ok: true, user }
   } catch (error) {
     return { ok: false, error: error.message || 'Invalid or expired OTP.' }
@@ -171,7 +178,7 @@ export async function createPatientAccount(formData, role = 'patient') {
     })
     const user = normalizeUser(payload.data, role)
     setAccessToken(payload.data?.accessToken || payload.data?.token || '')
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
     return { ok: true, user }
   } catch (error) {
     return { ok: false, error: error.message || 'Could not create your account.' }
@@ -202,7 +209,7 @@ export async function loginWithGoogle(credential, role = 'patient') {
     })
     const user = normalizeUser(payload.data, role)
     setAccessToken(payload.data?.accessToken || payload.data?.token || '')
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user))
     return { ok: true, user }
   } catch (error) {
     return { ok: false, error: error.message || 'Google sign-in failed.' }
@@ -211,6 +218,7 @@ export async function loginWithGoogle(credential, role = 'patient') {
 
 export async function logoutPatient() {
   setAccessToken('')
+  window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
   window.localStorage.removeItem(SESSION_STORAGE_KEY)
   return { ok: true }
 }

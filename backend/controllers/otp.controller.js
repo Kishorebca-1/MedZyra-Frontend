@@ -245,7 +245,8 @@ const verifyOTP = async (req, res) => {
                 {
                     userId: user.id,
                     authUserId: user.auth_user_id,
-                    email: user.email
+                    email: user.email,
+                    role: user.role || "patient"
                 },
                 process.env.JWT_SECRET,
                 { expiresIn: "1h" }
@@ -262,6 +263,7 @@ const verifyOTP = async (req, res) => {
                     fullName: user.full_name,
                     email: user.email,
                     phone: user.phone,
+                    role: user.role || "patient",
                     healthProfile,
                     accessToken,
                     refreshToken: null
@@ -330,7 +332,8 @@ const verifyOTP = async (req, res) => {
             {
                 userId: user.id,
                 authUserId,
-                email: user.email
+                email: user.email,
+                role: user.role || data.user.user_metadata?.role || "patient"
             },
             process.env.JWT_SECRET,
             { expiresIn: "1h" }
@@ -351,6 +354,7 @@ const verifyOTP = async (req, res) => {
                 fullName: user.full_name,
                 email: user.email,
                 phone: user.phone,
+                role: user.role || data.user.user_metadata?.role || "patient",
                 healthProfile,
                 accessToken,
                 refreshToken: null

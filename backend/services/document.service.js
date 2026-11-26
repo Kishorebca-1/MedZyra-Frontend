@@ -2,10 +2,6 @@ const supabase = require("../config/supabase");
 const { extractTextFromImage } = require("./ocr.service");
 const Groq = require("groq-sdk");
 
-const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY
-});
-
 async function processDocument(documentId, userId) {
     // 1. Get document information
     const { data: document, error } = await supabase
@@ -52,8 +48,22 @@ async function processDocument(documentId, userId) {
     const extractedText =
         await extractTextFromImage(fileBuffer);
 
-    const aiAnalysis =
-        await analyzeDocumentText(extractedText);
+    let aiAnalysis;
+    try {
+        aiAnalysis = await analyzeDocumentText(extractedText);
+    } catch (error) {
+        console.error("Document summary generation failed; saving OCR text only:", error.message);
+        aiAnalysis = {
+            document_type: "Not analyzed",
+            document_date: "Not mentioned",
+            overview: "OCR text was extracted, but an AI summary could not be generated.",
+            diagnosis: "Not analyzed",
+            medicines: "Not analyzed",
+            investigations: "Not analyzed",
+            tests: "Not analyzed",
+            summary: "OCR text was extracted; AI summary is unavailable."
+        };
+    }
 
     // 6. Save OCR text in document_analysis
     const { data: analysis, error: analysisError } =
@@ -87,19 +97,31 @@ async function processDocument(documentId, userId) {
     }
 
     // Update document status
-await supabase
+const { error: statusError } = await supabase
     .from("documents")
     .update({
         status: "analyzed"
     })
     .eq("id", document.id)
     .eq("user_id", userId);
+    if (statusError) throw new Error(`Failed to update document status: ${statusError.message}`);
 
     // 7. Return result
     return {
         documentId: document.id,
         fileName: document.file_name,
         extractedText,
+        summary: analysis.summary,
+        analysis: {
+            documentType: analysis.document_type,
+            documentDate: analysis.document_date,
+            overview: analysis.overview,
+            diagnosis: analysis.diagnosis,
+            medicines: analysis.medicines,
+            investigations: analysis.investigations,
+            tests: analysis.tests,
+            summary: analysis.summary
+        },
         analysisId: analysis.id
     };
 }
@@ -110,6 +132,7 @@ async function analyzeDocumentText(extractedText) {
         throw new Error("GROQ_API_KEY is not configured");
     }
 
+    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
     const response = await groq.chat.completions.create({
         model: "openai/gpt-oss-120b",
 

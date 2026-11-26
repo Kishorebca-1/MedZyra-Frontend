@@ -3,18 +3,27 @@ const TOKEN_STORAGE_KEY = 'medzyra_access_token'
 
 export function getAccessToken() {
   try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY) || ''
+    const sessionToken = window.sessionStorage.getItem(TOKEN_STORAGE_KEY)
+    if (sessionToken) return sessionToken
+
+    // Migrate an existing single shared browser token into this tab's session.
+    const legacyToken = window.localStorage.getItem(TOKEN_STORAGE_KEY)
+    if (legacyToken) {
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, legacyToken)
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY)
+      return legacyToken
+    }
+    return ''
   } catch {
     return ''
   }
 }
 
 export function setAccessToken(token) {
-  if (token) {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, token)
-  } else {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY)
-  }
+  if (token) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token)
+  else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY)
+  // Remove tokens written by previous versions, which were shared by all tabs.
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY)
 }
 
 export async function apiRequest(path, options = {}) {
@@ -44,6 +53,37 @@ export async function fetchPatientTimeline() {
   return apiRequest('/api/patient/timeline')
 }
 
+export async function fetchRecentDocuments() {
+  return apiRequest('/api/documents/recent')
+}
+
+export async function resolveDoctorCode(code) {
+  return apiRequest(`/api/patient/doctors/${encodeURIComponent(code)}`)
+}
+
+export async function shareVisitWithDoctor(doctorId, interviewId) {
+  return apiRequest('/api/patient/shares', {
+    method: 'POST',
+    body: JSON.stringify({ doctorId, interviewId }),
+  })
+}
+
+export async function fetchDoctorShares() {
+  return apiRequest('/api/doctor/shares')
+}
+
+export async function startDoctorConsultation(shareId) {
+  return apiRequest(`/api/doctor/shares/${encodeURIComponent(shareId)}/start`, { method: 'POST' })
+}
+
+export async function endDoctorConsultation(shareId) {
+  return apiRequest(`/api/doctor/shares/${encodeURIComponent(shareId)}/end`, { method: 'POST' })
+}
+
+export async function fetchPatientQueueStatus() {
+  return apiRequest('/api/patient/queue-status')
+}
+
 export async function startBackendInterview(language = 'en') {
   return apiRequest('/api/health-interview/start', {
     method: 'POST',
@@ -67,31 +107,14 @@ export async function uploadAndAnalyzeDocument(file) {
   })
 
   const docId = uploaded.document?.id
-  if (docId) {
-    try {
-      const processed = await apiRequest(`/api/documents/${docId}/process`, {
-        method: 'POST',
-      })
-      return {
-        document: uploaded.document,
-        extractedText: processed.result?.extracted_text || processed.result?.summary || '',
-        summary: processed.result?.summary || '',
-      }
-    } catch {
-      // Fallback to direct OCR endpoint if full document processing fails
-    }
-  }
-
-  const ocrForm = new FormData()
-  ocrForm.append('document', file)
-  const ocrResult = await apiRequest('/api/documents/ocr', {
+  if (!docId) throw new Error('The document upload did not return a record ID.')
+  const processed = await apiRequest(`/api/documents/${docId}/process`, {
     method: 'POST',
-    body: ocrForm,
   })
-
   return {
-    document: uploaded.document || { file_name: file.name },
-    extractedText: ocrResult.extractedText || ocrResult.data?.extractedText || '',
-    summary: '',
+    document: uploaded.document,
+    extractedText: processed.result?.extractedText || '',
+    summary: processed.result?.summary || '',
+    analysis: processed.result?.analysis || null,
   }
 }

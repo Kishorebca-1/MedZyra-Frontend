@@ -16,6 +16,8 @@ const documentRoutes =
     require("./routes/document.routes");
 const patientRoutes =
     require("./routes/patient.routes");
+const doctorRoutes =
+    require("./routes/doctor.routes");
 
 app.use(cors());
 app.use(express.json());
@@ -43,6 +45,10 @@ app.use(
 app.use(
     "/api/patient",
     patientRoutes
+);
+app.use(
+    "/api/doctor",
+    doctorRoutes
 );
 
 // ==========================================

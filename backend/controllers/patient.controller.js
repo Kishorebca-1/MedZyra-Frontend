@@ -123,4 +123,244 @@ async function getPatientTimeline(req, res) {
     }
 }
 
-module.exports = { getPatientTimeline };
+async function resolveDoctorCode(req, res) {
+    const code = String(req.params.code || "").trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(code)) {
+        return res.status(400).json({ success: false, message: "Enter a valid doctor code." });
+    }
+    const { data: doctor, error } = await supabase
+        .from("users")
+        .select("id, auth_user_id, full_name, role")
+        .eq("id", code)
+        .eq("role", "doctor")
+        .maybeSingle();
+
+    if (error) return res.status(500).json({ success: false, message: "Unable to look up doctor code" });
+    if (!doctor) return res.status(404).json({ success: false, message: "Doctor code not found" });
+
+    let doctorProfile = null;
+    if (doctor.auth_user_id) {
+        const { data } = await supabase.auth.admin.getUserById(doctor.auth_user_id);
+        const meta = data?.user?.user_metadata || {};
+        doctorProfile = {
+            specialty: meta.specialty || "General Physician",
+            clinicName: meta.clinic_name || meta.clinicName || "",
+            roomNumber: meta.room_number || meta.roomNumber || "",
+        };
+    }
+
+    return res.json({ success: true, doctor: { id: doctor.id, fullName: doctor.full_name, doctorProfile } });
+}
+
+async function grantDoctorAccess(req, res) {
+    try {
+        if (req.user.role !== "patient") return res.status(403).json({ success: false, message: "Patient account required to share a visit." });
+        const patientId = getUserId(req);
+        const { doctorId, interviewId } = req.body || {};
+        if (!doctorId || !interviewId) {
+            return res.status(400).json({ success: false, message: "Choose a doctor and complete the health interview first." });
+        }
+
+        const [{ data: doctor, error: doctorError }, { data: interview, error: interviewError }] = await Promise.all([
+            supabase.from("users").select("id").eq("id", doctorId).eq("role", "doctor").maybeSingle(),
+            supabase.from("health_interviews").select("id, status").eq("id", interviewId).eq("user_id", patientId).maybeSingle(),
+        ]);
+        if (doctorError) throw doctorError;
+        if (interviewError) throw interviewError;
+        if (!doctor) return res.status(404).json({ success: false, message: "Doctor not found." });
+        if (!interview || interview.status !== "completed") {
+            return res.status(400).json({ success: false, message: "Complete the interview before sharing it." });
+        }
+
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        const { data, error } = await supabase.from("patient_shares").upsert({
+            patient_id: patientId,
+            doctor_id: doctor.id,
+            interview_id: interview.id,
+            expires_at: expiresAt,
+            revoked_at: null,
+            queue_status: "waiting",
+            consultation_started_at: null,
+            consultation_ended_at: null,
+        }, { onConflict: "interview_id" }).select("id, expires_at").single();
+        if (error) throw error;
+
+        const { data: queue, error: queueError } = await supabase.from("patient_shares")
+            .select("id")
+            .eq("doctor_id", doctor.id)
+            .is("revoked_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .in("queue_status", ["waiting", "in_consultation"])
+            .order("granted_at", { ascending: true });
+        if (queueError) throw queueError;
+        const queueNumber = (queue || []).findIndex((item) => item.id === data.id) + 1;
+        return res.status(201).json({ success: true, share: { ...data, queueNumber } });
+    } catch (error) {
+        console.error("Grant doctor access error:", error);
+        return res.status(500).json({ success: false, message: "Unable to share this visit." });
+    }
+}
+
+async function getDoctorShares(req, res) {
+    try {
+        const doctorId = getUserId(req);
+        // The role claim can be stale in older login tokens. The public user
+        // profile is the canonical role used to authorize this workspace.
+        const { data: doctorAccount, error: doctorAccountError } = await supabase
+            .from("users")
+            .select("id, role")
+            .eq("id", doctorId)
+            .maybeSingle();
+        if (doctorAccountError) throw doctorAccountError;
+        if (!doctorAccount || doctorAccount.role !== "doctor") {
+            return res.status(403).json({ success: false, message: "Doctor access required." });
+        }
+        const { data: shares, error } = await supabase.from("patient_shares")
+            .select("id, patient_id, interview_id, granted_at, expires_at, queue_status, consultation_started_at")
+            .eq("doctor_id", doctorId).is("revoked_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .in("queue_status", ["waiting", "in_consultation"])
+            .order("granted_at", { ascending: true });
+        if (error) throw error;
+
+        const visits = await Promise.all((shares || []).map(async (share, index) => {
+            const [patientResult, answerResult, assessmentResult, documentResult] = await Promise.all([
+                supabase.from("users").select("full_name").eq("id", share.patient_id).maybeSingle(),
+                supabase.from("health_interview_answers").select("question_text, answer, created_at").eq("interview_id", share.interview_id).order("created_at", { ascending: true }),
+                supabase.from("health_assessments").select("summary, possible_conditions, recommended_doctor, red_flags, next_step, created_at").eq("interview_id", share.interview_id).maybeSingle(),
+                supabase.from("documents").select("id, file_name, file_type, status, uploaded_at, file_path").eq("user_id", share.patient_id).order("uploaded_at", { ascending: false }),
+            ]);
+            if (patientResult.error || answerResult.error || assessmentResult.error || documentResult.error) {
+                throw patientResult.error || answerResult.error || assessmentResult.error || documentResult.error;
+            }
+            const documents = documentResult.data || [];
+            const { data: analyses, error: analysesError } = documents.length
+                ? await supabase.from("document_analysis").select("document_id, extracted_text, summary, overview, diagnosis, medicines, investigations, tests").in("document_id", documents.map((item) => item.id))
+                : { data: [], error: null };
+            if (analysesError) throw analysesError;
+            const analysisById = new Map((analyses || []).map((analysis) => [analysis.document_id, analysis]));
+            const sharedDocuments = await Promise.all(documents.map(async (document) => {
+                const { data: signed, error: signedError } = await supabase.storage
+                    .from("medical-documents").createSignedUrl(document.file_path, 5 * 60);
+                if (signedError) console.warn("Could not create temporary source document link:", signedError.message);
+                return { ...document, signedUrl: signed?.signedUrl || null, analysis: analysisById.get(document.id) || null };
+            }));
+            return {
+                id: share.id,
+                queueNumber: index + 1,
+                queueStatus: share.queue_status,
+                consultationStartedAt: share.consultation_started_at,
+                patientName: patientResult.data?.full_name || "Patient",
+                interviewId: share.interview_id,
+                grantedAt: share.granted_at,
+                expiresAt: share.expires_at,
+                answers: answerResult.data || [],
+                assessment: assessmentResult.data || null,
+                documents: sharedDocuments,
+            };
+        }));
+        return res.json({ success: true, visits });
+    } catch (error) {
+        console.error("Get doctor shares error:", error);
+        return res.status(500).json({ success: false, message: "Unable to load shared patient visits." });
+    }
+}
+
+async function getPatientQueueStatus(req, res) {
+    try {
+        const patientId = getUserId(req);
+        const { data: patient, error: patientError } = await supabase.from("users")
+            .select("id, role").eq("id", patientId).maybeSingle();
+        if (patientError) throw patientError;
+        if (!patient || patient.role !== "patient") {
+            return res.status(403).json({ success: false, message: "Patient account required." });
+        }
+
+        const { data: share, error } = await supabase.from("patient_shares")
+            .select("id, doctor_id, interview_id, granted_at, expires_at, queue_status, consultation_started_at, consultation_ended_at")
+            .eq("patient_id", patientId).is("revoked_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .order("granted_at", { ascending: false }).limit(1).maybeSingle();
+        if (error) throw error;
+        if (!share) return res.json({ success: true, queue: null });
+
+        const { data: queue, error: queueError } = await supabase.from("patient_shares")
+            .select("id, queue_status")
+            .eq("doctor_id", share.doctor_id).is("revoked_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .in("queue_status", ["waiting", "in_consultation"])
+            .order("granted_at", { ascending: true });
+        if (queueError) throw queueError;
+        const queueNumber = (queue || []).findIndex((item) => item.id === share.id) + 1;
+        const { data: doctor, error: doctorError } = await supabase.from("users")
+            .select("full_name").eq("id", share.doctor_id).maybeSingle();
+        if (doctorError) throw doctorError;
+
+        return res.json({
+            success: true,
+            queue: {
+                id: share.id,
+                doctorName: doctor?.full_name || "your doctor",
+                queueNumber: queueNumber > 0 ? queueNumber : null,
+                status: share.queue_status,
+                isYourTurn: share.queue_status === "in_consultation",
+                grantedAt: share.granted_at,
+                consultationStartedAt: share.consultation_started_at,
+                consultationEndedAt: share.consultation_ended_at,
+                expiresAt: share.expires_at,
+            },
+        });
+    } catch (error) {
+        console.error("Patient Queue Status Error:", error);
+        return res.status(500).json({ success: false, message: "Unable to load your queue status." });
+    }
+}
+
+async function runConsultationAction(req, res, action) {
+    const doctorId = getUserId(req);
+    const { data: doctor, error: doctorError } = await supabase.from("users")
+        .select("id, role").eq("id", doctorId).maybeSingle();
+    if (doctorError) throw doctorError;
+    if (!doctor || doctor.role !== "doctor") {
+        return res.status(403).json({ success: false, message: "Doctor account required." });
+    }
+
+    const rpcName = action === "start" ? "start_doctor_consultation" : "end_doctor_consultation";
+    const { data, error } = await supabase.rpc(rpcName, {
+        p_doctor_id: doctorId,
+        p_share_id: req.params.shareId,
+    });
+    if (error) {
+        console.error(`Doctor consultation ${action} error:`, error);
+        return res.status(409).json({ success: false, message: error.message || `Unable to ${action} consultation.` });
+    }
+    return res.json({ success: true, share: data });
+}
+
+async function startDoctorConsultation(req, res) {
+    try {
+        return await runConsultationAction(req, res, "start");
+    } catch (error) {
+        console.error("Start doctor consultation error:", error);
+        return res.status(500).json({ success: false, message: "Unable to start consultation." });
+    }
+}
+
+async function endDoctorConsultation(req, res) {
+    try {
+        return await runConsultationAction(req, res, "end");
+    } catch (error) {
+        console.error("End doctor consultation error:", error);
+        return res.status(500).json({ success: false, message: "Unable to end consultation." });
+    }
+}
+
+module.exports = {
+    getPatientTimeline,
+    resolveDoctorCode,
+    grantDoctorAccess,
+    getDoctorShares,
+    getPatientQueueStatus,
+    startDoctorConsultation,
+    endDoctorConsultation,
+};
