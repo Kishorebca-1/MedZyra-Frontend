@@ -57,6 +57,10 @@ export async function fetchRecentDocuments() {
   return apiRequest('/api/documents/recent')
 }
 
+export async function removeSavedDocument(documentId) {
+  return apiRequest(`/api/documents/${encodeURIComponent(documentId)}`, { method: 'DELETE' })
+}
+
 export async function resolveDoctorCode(code) {
   return apiRequest(`/api/patient/doctors/${encodeURIComponent(code)}`)
 }

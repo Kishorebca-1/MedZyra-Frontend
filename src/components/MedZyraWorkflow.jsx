@@ -14,6 +14,7 @@ import {
   fetchPatientTimeline,
   fetchPatientQueueStatus,
   fetchRecentDocuments,
+  removeSavedDocument,
   startBackendInterview,
   submitBackendInterviewAnswer,
   uploadAndAnalyzeDocument,
@@ -31,6 +32,7 @@ const paths = {
   sparkles: <><path d="m12 3 1.2 3.8L17 8l-3.8 1.2L12 13l-1.2-3.8L7 8l3.8-1.2Z"/><path d="m19 15 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7Z"/></>,
   upload: <><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 15v5h16v-5"/></>,
   file: <><path d="M6 2h8l4 4v16H6Z"/><path d="M14 2v5h5M9 12h6m-6 4h6"/></>,
+  trash: <><path d="M3 6h18"/><path d="M8 6V4h8v2m3 0-1 14H6L5 6"/><path d="M10 11v5m4-5v5"/></>,
   check: <path d="m5 12 4 4L19 6"/>,
   lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
   clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
@@ -124,16 +126,20 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
   const [queueStatusLoading, setQueueStatusLoading] = useState(false)
   const [cameraError, setCameraError] = useState('')
   const [scannerActive, setScannerActive] = useState(false)
+  const [qrImageBusy, setQrImageBusy] = useState(false)
   const [answer, setAnswer] = useState('')
   const [answers, setAnswers] = useState([])
   const [files, setFiles] = useState([])
   const [uploadedFileObjects, setUploadedFileObjects] = useState([])
   const [savedDocuments, setSavedDocuments] = useState([])
   const [documentError, setDocumentError] = useState('')
+  const [documentToDelete, setDocumentToDelete] = useState(null)
+  const [documentDeleteBusy, setDocumentDeleteBusy] = useState(false)
   const [ocrResults, setOcrResults] = useState({})
   const [ocrLoading, setOcrLoading] = useState(false)
   const [consent, setConsent] = useState(false)
   const fileInput = useRef(null)
+  const qrImageInput = useRef(null)
   const scannerVideoRef = useRef(null)
   const scannerControlsRef = useRef(null)
   const qrReaderRef = useRef(null)
@@ -343,6 +349,26 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
     }
   }
 
+  const readDoctorQrImage = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setCameraError('')
+    setQrImageBusy(true)
+    const imageUrl = URL.createObjectURL(file)
+    try {
+      const { BrowserQRCodeReader } = await import('@zxing/browser')
+      qrReaderRef.current ||= new BrowserQRCodeReader()
+      const result = await qrReaderRef.current.decodeFromImageUrl(imageUrl)
+      await connectDoctorFromPayload(result.getText())
+    } catch {
+      setCameraError('Could not read a doctor QR code from that image. Try a clear image or enter the doctor code below.')
+    } finally {
+      URL.revokeObjectURL(imageUrl)
+      setQrImageBusy(false)
+    }
+  }
+
   const submitAnswer = async () => {
     if (!answer.trim() || !interviewSession?.interviewId || interviewBusy) return
     const trimmed = answer.trim()
@@ -404,6 +430,21 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
       setScreen('ocr')
     } finally {
       setOcrLoading(false)
+    }
+  }
+
+  const confirmRemoveSavedDocument = async () => {
+    if (!documentToDelete || documentDeleteBusy) return
+    setDocumentDeleteBusy(true)
+    setDocumentError('')
+    try {
+      await removeSavedDocument(documentToDelete.id)
+      setSavedDocuments((current) => current.filter((document) => document.id !== documentToDelete.id))
+      setDocumentToDelete(null)
+    } catch (error) {
+      setDocumentError(error.message || 'Could not remove this saved document.')
+    } finally {
+      setDocumentDeleteBusy(false)
     }
   }
 
@@ -539,7 +580,7 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
         <section className="relative mx-auto grid max-w-7xl items-center gap-12 px-6 pb-24 pt-12 lg:grid-cols-[1.08fr_.92fr] lg:px-10 lg:pt-20">
           <div className="relative z-10">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#cfe3dc] bg-white px-3 py-2 text-[10px] font-bold uppercase tracking-[.13em] text-[#347866]"><span className="h-1.5 w-1.5 rounded-full bg-[#42b38f]"/> One connected care journey</div>
-            <h1 className="max-w-2xl text-[48px] font-semibold leading-[1.04] tracking-[-.055em] text-[#143f35] sm:text-[64px]">Less paperwork.<br/><span className="font-serif font-normal italic text-[#0c765f]">More meaningful care.</span></h1>
+            <h1 className="max-w-2xl text-[40px] font-semibold leading-[1.04] tracking-[-.055em] text-[#143f35] sm:text-[52px] lg:text-[58px] xl:text-[64px]">Less paperwork.<br/><span className="font-serif font-normal italic text-[#0c765f]">More meaningful care.</span></h1>
             <p className="mt-6 max-w-xl text-base leading-7 text-[#648079]">Check in with your doctor’s QR code, prepare your health story, and share a clear summary—only when you choose.</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <ActionButton onClick={() => setScreen('role')}>Start your journey <Icon name="arrow" size={18}/></ActionButton>
@@ -851,11 +892,12 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
             <div className="text-center"><p className="text-[10px] font-bold uppercase tracking-[.15em] text-[#4a836f]">Step 1 · Connect your visit</p><h1 className="mt-3 text-3xl font-bold tracking-[-.04em]">Scan your doctor’s QR code</h1><p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-[#748b84]">Every verified doctor has a unique code. Scanning it connects this intake directly to the right physician.</p></div>
             <div className="mx-auto mt-9 max-w-xl rounded-[26px] border border-[#dce7e3] bg-white p-6 shadow-[0_18px_50px_rgba(27,65,55,.07)]">
               {!connectedDoctor ? <>
+                <input ref={qrImageInput} type="file" accept="image/*" className="hidden" onChange={readDoctorQrImage}/>
                 <div className="relative overflow-hidden rounded-2xl bg-[#102f28]">
                   <video ref={scannerVideoRef} className="h-64 w-full object-cover" muted playsInline />
                   <div className="pointer-events-none absolute inset-6 rounded-[20px] border-2 border-white/50"/><div className="scan-corners"/>
                 </div>
-                <div className="mt-4 flex justify-center"><ActionButton disabled={doctorConnectBusy} onClick={() => { if (scannerActive) { scannerControlsRef.current?.stop(); scannerControlsRef.current = null; setScannerActive(false) } else startQrScanner() }}><Icon name="scan" size={17}/> {doctorConnectBusy ? 'Checking code…' : scannerActive ? 'Stop camera' : 'Start camera scanner'}</ActionButton></div>
+                <div className="mt-4 flex flex-wrap justify-center gap-3"><ActionButton disabled={doctorConnectBusy || qrImageBusy} onClick={() => { if (scannerActive) { scannerControlsRef.current?.stop(); scannerControlsRef.current = null; setScannerActive(false) } else startQrScanner() }}><Icon name="scan" size={17}/> {doctorConnectBusy ? 'Checking code…' : scannerActive ? 'Stop camera' : 'Scan with camera'}</ActionButton><ActionButton secondary disabled={doctorConnectBusy || qrImageBusy} onClick={() => qrImageInput.current?.click()}>{qrImageBusy ? 'Reading QR image…' : 'Upload QR image'}</ActionButton></div>
                 {cameraError && <p role="alert" className="mt-3 rounded-xl bg-[#fff3ef] p-3 text-xs text-[#a34e38]">{cameraError}</p>}
                 <div className="my-5 flex items-center gap-3"><span className="h-px flex-1 bg-[#e4eae8]"/><span className="text-[9px] font-bold text-[#9aaba6]">OR ENTER CODE</span><span className="h-px flex-1 bg-[#e4eae8]"/></div>
                 <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); connectDoctorFromPayload(doctorCode) }}><input aria-label="Doctor code" value={doctorCode} onChange={(event) => setDoctorCode(event.target.value)} placeholder="Paste your doctor’s code" className="h-11 flex-1 rounded-xl border border-[#d9e4e0] px-4 text-xs outline-none focus:border-[#63a995]"/><button type="submit" disabled={doctorConnectBusy} className="rounded-xl border border-[#c8d9d4] px-4 text-xs font-bold text-[#196653] disabled:opacity-50">Connect</button></form>
@@ -899,16 +941,20 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
               </button>
               <input ref={fileInput} className="hidden" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={event => {
                 const chosen = Array.from(event.target.files ?? [])
-                const selectedNames = chosen.map(file => file.name)
-                if (selectedNames.length) {
-                  setFiles((previous) => [...previous, ...selectedNames])
-                  setUploadedFileObjects((previous) => [...previous, ...chosen])
-                  setDocumentError('')
+                const duplicates = chosen.filter((file) =>
+                  savedDocuments.some((document) => document.file_name === file.name && Number(document.file_size) === file.size) ||
+                  uploadedFileObjects.some((uploaded) => uploaded.name === file.name && uploaded.size === file.size)
+                )
+                const freshFiles = chosen.filter((file) => !duplicates.includes(file))
+                if (freshFiles.length) {
+                  setFiles((previous) => [...previous, ...freshFiles.map(file => file.name)])
+                  setUploadedFileObjects((previous) => [...previous, ...freshFiles])
                 }
+                setDocumentError(duplicates.length ? `${duplicates.map(file => file.name).join(', ')} already appears in your saved or selected records. It will be shared after you approve; it was not uploaded again.` : '')
                 event.target.value = ''
               }}/>
               {documentError && <p role="alert" className="mt-4 rounded-xl bg-[#fff3ef] p-3 text-xs text-[#a34e38]">{documentError}</p>}
-              {savedDocuments.length > 0 && <div className="mt-6"><h2 className="text-xs font-bold text-[#4b675f]">Previously uploaded</h2><div className="mt-2 space-y-2">{savedDocuments.map((document) => <div key={document.id} className="flex items-center gap-3 rounded-xl border border-[#e4eae8] p-3"><Icon name="file" size={17}/><p className="min-w-0 flex-1 truncate text-xs font-semibold">{document.file_name}</p><span className="text-[9px] text-[#82958f]">{document.status}</span></div>)}</div></div>}
+              {savedDocuments.length > 0 && <div className="mt-6"><div><h2 className="text-sm font-bold text-[#31594f]">Saved documents</h2><p className="mt-1 text-xs leading-5 text-[#718880]">Saved files are included after you approve sharing. Remove duplicates here; you can upload a file again after removing it.</p></div><div className="mt-3 space-y-2">{savedDocuments.map((document) => <div key={document.id} className="rounded-xl border border-[#e4eae8] bg-[#fbfdfc] p-3 sm:p-4"><div className="flex min-w-0 flex-wrap items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#e8f2ef] text-[#377965]"><Icon name="file" size={17}/></span><div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{document.file_name}</p><p className="mt-1 text-xs text-[#82958f]">{document.status} · {document.file_size ? `${(document.file_size / 1024).toFixed(0)} KB` : 'Saved to account'}</p></div><div className="ml-auto flex shrink-0 items-center gap-2"><span className="rounded-full bg-[#e5f3ee] px-2.5 py-1.5 text-[10px] font-bold text-[#277960]">Saved</span><button type="button" onClick={() => { setDocumentToDelete(document); setDocumentError('') }} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#e8c9c0] px-3 text-xs font-bold text-[#a34e38] hover:bg-[#fff4ef]" aria-label={`Remove ${document.file_name}`}><Icon name="trash" size={15}/>Remove</button></div></div>{documentToDelete?.id === document.id && <div role="alertdialog" aria-label="Confirm document removal" className="mt-3 rounded-xl border border-[#efcfc5] bg-[#fff6f2] p-4"><p className="text-sm font-bold text-[#834433]">Remove this saved document?</p><p className="mt-1 text-xs leading-5 text-[#8d6257]">This permanently deletes the file from your account and removes it from doctors’ access to your records. You can upload it again afterward.</p><div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" disabled={documentDeleteBusy} onClick={() => setDocumentToDelete(null)} className="min-h-10 rounded-lg border border-[#e4d4cf] px-4 text-xs font-bold text-[#755f58]">Cancel</button><button type="button" disabled={documentDeleteBusy} onClick={confirmRemoveSavedDocument} className="min-h-10 rounded-lg bg-[#a34e38] px-4 text-xs font-bold text-white disabled:opacity-60">{documentDeleteBusy ? 'Removing…' : 'Delete permanently'}</button></div></div>}</div>)}</div></div>}
               {files.length > 0 && <div className="mt-6"><h2 className="text-xs font-bold text-[#4b675f]">Selected for this visit</h2><div className="mt-2 space-y-2">{files.map((file, index) => <div key={`${file}-${index}`} className="flex items-center gap-3 rounded-xl border border-[#e4eae8] p-3"><span className="grid h-9 w-9 place-items-center rounded-lg bg-[#e8f2ef] text-[#377965]"><Icon name="file" size={17}/></span><div className="min-w-0 flex-1"><p className="truncate text-xs font-bold">{file}</p><p className="mt-0.5 text-[9px] text-[#879a94]">Ready for secure upload and OCR</p></div></div>)}</div></div>}
               {files.length === 0 && savedDocuments.length === 0 && <p className="mt-5 text-center text-xs text-[#82958f]">No documents uploaded yet. Upload an image or skip this step.</p>}
               <div className="mt-6 flex flex-wrap justify-end gap-3"><ActionButton secondary onClick={() => { setFiles([]); setUploadedFileObjects([]); setOcrResults({}); setScreen('ocr') }}>Skip for now</ActionButton><ActionButton disabled={files.length === 0 || ocrLoading} onClick={processDocuments}>{ocrLoading ? 'Uploading and reading…' : `Process ${files.length} selected`} {!ocrLoading && <Icon name="arrow" size={16}/>}</ActionButton></div>

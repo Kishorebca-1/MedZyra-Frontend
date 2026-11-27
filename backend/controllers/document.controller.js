@@ -77,7 +77,7 @@ async function uploadDocument(req, res) {
 async function getRecentDocuments(req, res) {
     const { data, error } = await supabase.from("documents")
         .select("id, file_name, file_type, file_size, status, uploaded_at")
-        .eq("user_id", getUserId(req)).order("uploaded_at", { ascending: false }).limit(10);
+        .eq("user_id", getUserId(req)).order("uploaded_at", { ascending: false }).limit(100);
     if (error) return res.status(500).json({ success: false, message: error.message });
     return res.json({ success: true, documents: data || [] });
 }
@@ -96,7 +96,8 @@ async function deleteDocument(req, res) {
     const { data: document, error } = await supabase.from("documents")
         .select("file_path").eq("id", req.params.id).eq("user_id", userId).single();
     if (error || !document) return res.status(404).json({ success: false, message: "Document not found" });
-    await supabase.storage.from("medical-documents").remove([document.file_path]);
+    const { error: storageError } = await supabase.storage.from("medical-documents").remove([document.file_path]);
+    if (storageError) return res.status(500).json({ success: false, message: storageError.message });
     const { error: deleteError } = await supabase.from("documents").delete()
         .eq("id", req.params.id).eq("user_id", userId);
     if (deleteError) return res.status(500).json({ success: false, message: deleteError.message });

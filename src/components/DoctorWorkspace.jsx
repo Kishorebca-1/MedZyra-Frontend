@@ -6,7 +6,7 @@ const formatDate = (value) => value ? new Date(value).toLocaleString([], { dateS
 const getInitials = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'P'
 
 function TabButton({ active, children, onClick }) {
-  return <button type="button" onClick={onClick} className={`border-b-2 px-4 py-4 text-xs font-semibold transition ${active ? 'border-[#08775f] text-[#08775f]' : 'border-transparent text-[#69817a] hover:text-[#17483d]'}`}>{children}</button>
+  return <button type="button" onClick={onClick} className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-4 text-xs font-semibold transition sm:px-4 ${active ? 'border-[#08775f] text-[#08775f]' : 'border-transparent text-[#69817a] hover:text-[#17483d]'}`}>{children}</button>
 }
 
 function EmptyPanel({ children }) {
@@ -81,8 +81,8 @@ export default function DoctorWorkspace({ user, onSignOut }) {
   }
 
   return (
-    <main className="min-h-screen bg-[#f3f7f5] text-[#173f35] lg:grid lg:grid-cols-[390px_minmax(0,1fr)]">
-      <aside className="flex min-h-screen flex-col border-r border-[#dfe8e4] bg-white">
+    <main className="min-h-screen overflow-x-clip bg-[#f3f7f5] text-[#173f35] lg:grid lg:grid-cols-[390px_minmax(0,1fr)]">
+      <aside className="flex min-h-0 flex-col border-r border-[#dfe8e4] bg-white lg:min-h-screen">
         <div className="border-b border-[#e3ebe8] px-6 py-6">
           <div className="flex items-start justify-between gap-4">
             <div><p className="text-xl font-bold tracking-[-.03em]">Patient queue</p><p className="mt-2 text-[11px] text-[#789088]">Patient-approved shared visits</p></div>
@@ -133,11 +133,11 @@ export default function DoctorWorkspace({ user, onSignOut }) {
             </button>
           </div>
 
-          <nav className="flex gap-1 border-b border-[#e1e9e5] bg-white px-5 lg:px-9" aria-label="Patient visit details">
+          <nav className="flex gap-1 overflow-x-auto border-b border-[#e1e9e5] bg-white px-3 sm:px-5 lg:px-9" aria-label="Patient visit details">
             <TabButton active={activeTab === 'summary'} onClick={() => setActiveTab('summary')}>AI Summary</TabButton>
             <TabButton active={activeTab === 'documents'} onClick={() => setActiveTab('documents')}>Source Documents ({selected.documents?.length || 0})</TabButton>
             <TabButton active={activeTab === 'history'} onClick={() => setActiveTab('history')}>Visit History</TabButton>
-            <button type="button" onClick={() => { setLoading(true); setRefreshKey((key) => key + 1) }} className="ml-auto my-2 rounded-lg border border-[#dce7e2] px-3 text-[10px] font-bold text-[#277960]">Refresh</button>
+            <button type="button" onClick={() => { setLoading(true); setRefreshKey((key) => key + 1) }} className="ml-auto my-2 shrink-0 rounded-lg border border-[#dce7e2] px-3 text-[10px] font-bold text-[#277960]">Refresh</button>
           </nav>
 
           <div className="mx-auto max-w-6xl space-y-5 p-5 sm:p-7 lg:p-9">

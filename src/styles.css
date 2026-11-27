@@ -9,9 +9,25 @@
 
 @layer base {
   html { scroll-behavior: smooth; }
-  body { min-width: 320px; background: #f7faf8; font-family: 'DM Sans', sans-serif; }
+  body { min-width: 320px; background: #f7faf8; font-family: 'DM Sans', sans-serif; font-size: 16px; }
   button, a, input, textarea { outline-color: #0c765f; }
   button { cursor: pointer; }
+  button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #72b9a4; outline-offset: 2px; }
+}
+
+/* Keep small labels readable across the app, including screens with older tiny utility sizes. */
+[class~="text-[8px]"] { font-size: .68rem !important; line-height: 1.15rem !important; }
+[class~="text-[9px]"] { font-size: .72rem !important; line-height: 1.2rem !important; }
+[class~="text-[10px]"] { font-size: .78rem !important; line-height: 1.3rem !important; }
+[class~="text-[11px]"] { font-size: .84rem !important; line-height: 1.4rem !important; }
+
+@media (max-width: 640px) {
+  html { font-size: 16px; }
+  [class~="text-[8px]"] { font-size: .7rem !important; }
+  [class~="text-[9px]"] { font-size: .75rem !important; }
+  [class~="text-[10px]"] { font-size: .8rem !important; }
+  [class~="text-[11px]"] { font-size: .875rem !important; }
+  input, textarea, select { font-size: 16px !important; }
 }
 
 .scan-corners {
