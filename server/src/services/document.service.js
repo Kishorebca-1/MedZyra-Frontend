@@ -1,5 +1,6 @@
 const supabase = require("../config/supabase");
 const { extractDocumentDetails } = require("./ocr.service");
+const { downloadDocumentFile } = require("./document-storage.service");
 const Groq = require("groq-sdk");
 
 const SUPPORTED_LANGUAGES = {
@@ -291,22 +292,8 @@ async function processDocument(documentId, userId, options = {}) {
         throw new Error("Document not found");
     }
 
-    // 2. Download file from Supabase Storage
-    const { data: fileData, error: downloadError } = await supabase
-        .storage
-        .from("medical-documents")
-        .download(document.file_path);
-
-    if (downloadError) {
-        throw new Error(
-            `Failed to download document: ${downloadError.message}`
-        );
-    }
-
-    // 3. Convert file to Buffer
-    const fileBuffer = Buffer.from(
-        await fileData.arrayBuffer()
-    );
+    // 2. Download from the configured private storage provider.
+    const fileBuffer = await downloadDocumentFile(document);
 
     // 4. Check file type
     const supportedImageType = ["image/jpeg", "image/jpg", "image/png", "image/webp"]

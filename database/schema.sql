@@ -113,6 +113,11 @@ create table if not exists public.documents (
     file_type text not null,
     file_size bigint not null check (file_size >= 0),
     file_path text not null unique,
+    storage_provider text not null default 'supabase' check (storage_provider in ('supabase', 'cloudinary')),
+    cloudinary_asset_id text,
+    cloudinary_public_id text,
+    cloudinary_resource_type text,
+    cloudinary_format text,
     status text not null default 'uploaded' check (status in ('uploaded', 'analyzed')),
     uploaded_at timestamptz not null default now()
 );

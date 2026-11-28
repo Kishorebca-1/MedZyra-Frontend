@@ -1,4 +1,5 @@
 const supabase = require("../config/supabase");
+const { getDocumentSignedUrl } = require("../services/document-storage.service");
 
 function getUserId(req) {
     return req.user.userId || req.user.id;
@@ -228,7 +229,7 @@ async function getDoctorShares(req, res) {
                 supabase.from("users").select("full_name").eq("id", share.patient_id).maybeSingle(),
                 supabase.from("health_interview_answers").select("question_text, answer, created_at").eq("interview_id", share.interview_id).order("created_at", { ascending: true }),
                 supabase.from("health_assessments").select("summary, possible_conditions, recommended_doctor, next_step, created_at").eq("interview_id", share.interview_id).maybeSingle(),
-                supabase.from("documents").select("id, file_name, file_type, status, uploaded_at, file_path").eq("user_id", share.patient_id).order("uploaded_at", { ascending: false }),
+                supabase.from("documents").select("id, file_name, file_type, status, uploaded_at, file_path, storage_provider, cloudinary_asset_id, cloudinary_public_id, cloudinary_resource_type, cloudinary_format").eq("user_id", share.patient_id).order("uploaded_at", { ascending: false }),
             ]);
             if (patientResult.error || answerResult.error || assessmentResult.error || documentResult.error) {
                 throw patientResult.error || answerResult.error || assessmentResult.error || documentResult.error;
@@ -240,10 +241,21 @@ async function getDoctorShares(req, res) {
             if (analysesError) throw analysesError;
             const analysisById = new Map((analyses || []).map((analysis) => [analysis.document_id, analysis]));
             const sharedDocuments = await Promise.all(documents.map(async (document) => {
-                const { data: signed, error: signedError } = await supabase.storage
-                    .from("medical-documents").createSignedUrl(document.file_path, 5 * 60);
-                if (signedError) console.warn("Could not create temporary source document link:", signedError.message);
-                return { ...document, signedUrl: signed?.signedUrl || null, analysis: analysisById.get(document.id) || null };
+                let signedUrl = null;
+                try {
+                    signedUrl = await getDocumentSignedUrl(document, 5 * 60);
+                } catch (signedError) {
+                    console.warn("Could not create temporary source document link:", signedError.message);
+                }
+                const {
+                    storage_provider,
+                    cloudinary_asset_id,
+                    cloudinary_public_id,
+                    cloudinary_resource_type,
+                    cloudinary_format,
+                    ...safeDocument
+                } = document;
+                return { ...safeDocument, signedUrl, analysis: analysisById.get(document.id) || null };
             }));
             return {
                 id: share.id,

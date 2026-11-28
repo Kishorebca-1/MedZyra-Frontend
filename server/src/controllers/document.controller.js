@@ -3,6 +3,10 @@ const multer = require("multer");
 const supabase = require("../config/supabase");
 const { extractDocumentDetails } = require("../services/ocr.service");
 const { processDocument } = require("../services/document.service");
+const {
+    uploadDocumentFile,
+    deleteDocumentFile,
+} = require("../services/document-storage.service");
 
 const upload = multer({
     storage: multer.memoryStorage(),
@@ -59,25 +63,36 @@ async function uploadDocument(req, res) {
         }
         const userId = getUserId(req);
         const extension = path.extname(req.file.originalname);
-        const filePath = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}${extension}`;
-
-        const { error: storageError } = await supabase.storage.from("medical-documents").upload(filePath, req.file.buffer, {
-            contentType: req.file.mimetype,
-            upsert: false
+        const storedFile = await uploadDocumentFile({
+            fileBuffer: req.file.buffer,
+            userId,
+            extension,
+            mimeType: req.file.mimetype,
         });
-        if (storageError) throw new Error(storageError.message);
 
         const { data, error } = await supabase.from("documents").insert({
             user_id: userId,
             file_name: req.file.originalname,
             file_type: req.file.mimetype,
             file_size: req.file.size,
-            file_path: filePath,
+            file_path: storedFile.filePath,
+            storage_provider: storedFile.storageProvider,
+            cloudinary_asset_id: storedFile.cloudinaryAssetId,
+            cloudinary_public_id: storedFile.cloudinaryPublicId,
+            cloudinary_resource_type: storedFile.cloudinaryResourceType,
+            cloudinary_format: storedFile.cloudinaryFormat,
             status: "uploaded"
         }).select().single();
 
         if (error) {
-            await supabase.storage.from("medical-documents").remove([filePath]);
+            await deleteDocumentFile({
+                storage_provider: storedFile.storageProvider,
+                file_path: storedFile.filePath,
+                cloudinary_asset_id: storedFile.cloudinaryAssetId,
+                cloudinary_public_id: storedFile.cloudinaryPublicId,
+                cloudinary_resource_type: storedFile.cloudinaryResourceType,
+                cloudinary_format: storedFile.cloudinaryFormat,
+            });
             throw new Error(error.message);
         }
         return res.status(201).json({ success: true, message: "Document uploaded successfully", document: data });
@@ -107,10 +122,14 @@ async function getDocument(req, res) {
 async function deleteDocument(req, res) {
     const userId = getUserId(req);
     const { data: document, error } = await supabase.from("documents")
-        .select("file_path").eq("id", req.params.id).eq("user_id", userId).single();
+        .select("file_path, storage_provider, cloudinary_asset_id, cloudinary_public_id, cloudinary_resource_type, cloudinary_format")
+        .eq("id", req.params.id).eq("user_id", userId).single();
     if (error || !document) return res.status(404).json({ success: false, message: "Document not found" });
-    const { error: storageError } = await supabase.storage.from("medical-documents").remove([document.file_path]);
-    if (storageError) return res.status(500).json({ success: false, message: storageError.message });
+    try {
+        await deleteDocumentFile(document);
+    } catch (storageError) {
+        return res.status(500).json({ success: false, message: storageError.message });
+    }
     const { error: deleteError } = await supabase.from("documents").delete()
         .eq("id", req.params.id).eq("user_id", userId);
     if (deleteError) return res.status(500).json({ success: false, message: deleteError.message });
