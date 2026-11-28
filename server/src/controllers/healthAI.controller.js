@@ -169,11 +169,9 @@ async function testHealthAI(req, res) {
 
         const suggestion = result.action === "ask_question"
             ? result.question
-            : result.action === "red_flag"
-                ? result.instruction
-                : result.action === "complete"
-                    ? result.nextStep
-                    : result.explanation;
+            : result.action === "complete"
+                ? result.nextStep
+                : result.explanation;
 
 
         return res.json({

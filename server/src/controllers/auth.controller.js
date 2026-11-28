@@ -61,6 +61,49 @@ async function getHealthProfile(userId) {
     return data || null;
 }
 
+async function createRoleProfile(userId, role, profile = {}) {
+    profile = profile || {};
+    const table = role === "doctor" ? "doctor_profiles" : "patient_profiles";
+    const row = role === "doctor"
+        ? {
+            user_id: userId,
+            specialty: profile.specialty || null,
+            license_number: profile.licenseNumber || profile.license_number || null,
+            clinic_name: profile.clinicName || profile.clinic_name || null,
+            room_number: profile.roomNumber || profile.room_number || null,
+        }
+        : {
+            user_id: userId,
+            date_of_birth: profile.dateOfBirth || profile.date_of_birth || null,
+            gender: profile.gender || null,
+            blood_group: profile.bloodGroup || profile.blood_group || null,
+            city: profile.city || null,
+            emergency_contact: profile.emergencyContact || profile.emergency_contact || null,
+        };
+    const { error } = await supabase.from(table).insert(row);
+    if (error) throw error;
+}
+
+async function getPatientProfile(userId) {
+    const { data, error } = await supabase
+        .from("patient_profiles")
+        .select("user_id, date_of_birth, gender, blood_group, city, emergency_contact")
+        .eq("user_id", userId)
+        .maybeSingle();
+    if (error) throw error;
+    return data || null;
+}
+
+async function getDoctorProfile(userId, fallbackMetadata = {}) {
+    const { data, error } = await supabase
+        .from("doctor_profiles")
+        .select("specialty, license_number, clinic_name, room_number")
+        .eq("user_id", userId)
+        .maybeSingle();
+    if (error && error.code !== "PGRST205" && error.code !== "PGRST204") throw error;
+    return data ? extractDoctorProfile(data) : extractDoctorProfile(fallbackMetadata);
+}
+
 // ===============================
 // REGISTER
 // ===============================
@@ -287,11 +330,6 @@ const register = async (req, res) => {
                 role,
                 phone: phone || null,
                 email: email || null,
-                date_of_birth: dateOfBirth || null,
-                gender: gender || null,
-                blood_group: bloodGroup || null,
-                city: city || null,
-                emergency_contact: emergencyContact || null,
                 terms_accepted: termsAccepted !== undefined ? Boolean(termsAccepted) : true
             })
             .select()
@@ -305,6 +343,29 @@ const register = async (req, res) => {
                 success: false,
                 message: "Failed to create MedZyra user",
                 error: userError.message
+            });
+        }
+
+        try {
+            await createRoleProfile(user.id, role, {
+                specialty,
+                licenseNumber,
+                clinicName,
+                roomNumber: roomNumber || "Room 4",
+                dateOfBirth,
+                gender,
+                bloodGroup,
+                city,
+                emergencyContact,
+            });
+        } catch (profileError) {
+            console.error("Role Profile Error:", profileError);
+            await supabase.from("users").delete().eq("id", user.id);
+            await supabase.auth.admin.deleteUser(authUserId);
+            return res.status(500).json({
+                success: false,
+                message: `Failed to create ${role} profile`,
+                error: profileError.message,
             });
         }
 
@@ -338,7 +399,8 @@ const register = async (req, res) => {
         }
 
         const healthProfile = await getHealthProfile(user.id);
-        const doctorProfile = role === "doctor" ? extractDoctorProfile(authData.user.user_metadata) : null;
+        const patientProfile = role === "patient" ? await getPatientProfile(user.id) : null;
+        const doctorProfile = role === "doctor" ? await getDoctorProfile(user.id, authData.user.user_metadata) : null;
         const accessToken = signToken(user, role);
 
         return res.status(201).json({
@@ -349,6 +411,7 @@ const register = async (req, res) => {
                 authUserId,
                 name: user.full_name,
                 fullName: user.full_name,
+                dateOfBirth: patientProfile?.date_of_birth || user.date_of_birth || null,
                 email: user.email,
                 phone: user.phone,
                 role,
@@ -386,7 +449,7 @@ const register = async (req, res) => {
 
 const login = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, password, role: requestedRole } = req.body;
 
         const normalizedEmail =
             typeof email === "string"
@@ -440,8 +503,15 @@ const login = async (req, res) => {
             });
         }
 
-        const role = normalizedRole(authData.user.user_metadata?.role || user.role);
-        const doctorProfile = role === "doctor" ? extractDoctorProfile(authData.user.user_metadata) : null;
+        const role = normalizedRole(user.role || authData.user.user_metadata?.role);
+        if (requestedRole && normalizedRole(requestedRole) !== role) {
+            return res.status(403).json({
+                success: false,
+                message: `This account is registered as a ${role}. Choose the ${role} sign-in option.`,
+            });
+        }
+        const doctorProfile = role === "doctor" ? await getDoctorProfile(user.id, authData.user.user_metadata) : null;
+        const patientProfile = role === "patient" ? await getPatientProfile(user.id) : null;
         const token = signToken(user, role);
         const healthProfile = await getHealthProfile(user.id);
 
@@ -454,6 +524,7 @@ const login = async (req, res) => {
                     authUserId: user.auth_user_id,
                     name: user.full_name,
                     fullName: user.full_name,
+                    dateOfBirth: patientProfile?.date_of_birth || user.date_of_birth || null,
                     email: user.email,
                     phone: user.phone,
                     role,
@@ -651,7 +722,13 @@ const resetPassword = async (req, res) => {
 
 const googleLogin = async (req, res) => {
     try {
-        const { credential, role: requestedRole, doctorProfile: requestedDoctorProfile } = req.body;
+        const {
+            credential,
+            role: requestedRole,
+            doctorProfile: requestedDoctorProfile,
+            fullName: requestedFullName,
+            mode = "login",
+        } = req.body;
         const client = getGoogleClient();
 
         if (!process.env.GOOGLE_CLIENT_ID || !client) {
@@ -683,7 +760,9 @@ const googleLogin = async (req, res) => {
         }
 
         const email = payload.email.trim().toLowerCase();
-        const name = (payload.name || email.split("@")[0]).trim().slice(0, 100);
+        const name = (typeof requestedFullName === "string" && requestedFullName.trim()
+            ? requestedFullName
+            : payload.name || email.split("@")[0]).trim().slice(0, 100);
 
         let { data: user, error: userError } = await supabase
             .from("users")
@@ -696,7 +775,26 @@ const googleLogin = async (req, res) => {
         const desiredRole = normalizedRole(requestedRole);
         let authMeta = {};
 
+        if (user && mode === "create") {
+            return res.status(409).json({
+                success: false,
+                message: "An account already exists for this Google email. Choose Log in instead.",
+            });
+        }
+
         if (!user) {
+            if (mode !== "create") {
+                return res.status(404).json({
+                    success: false,
+                    message: "No account exists for this Google email. Choose Create account first.",
+                });
+            }
+            if (desiredRole === "doctor" && (!requestedDoctorProfile?.specialty || !requestedDoctorProfile?.licenseNumber || !requestedDoctorProfile?.clinicName)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Doctor Google sign-up requires a specialty, license number, and clinic name.",
+                });
+            }
             const { data: authData, error: authError } = await supabase.auth.admin.createUser({
                 email,
                 email_confirm: true,
@@ -724,6 +822,7 @@ const googleLogin = async (req, res) => {
                     auth_user_id: authData.user.id,
                     full_name: name,
                     email,
+                    role: desiredRole,
                     terms_accepted: true,
                 })
                 .select()
@@ -734,6 +833,14 @@ const googleLogin = async (req, res) => {
                 throw createError;
             }
 
+            try {
+                await createRoleProfile(createdUser.id, desiredRole, requestedDoctorProfile);
+            } catch (profileError) {
+                await supabase.from("users").delete().eq("id", createdUser.id);
+                await supabase.auth.admin.deleteUser(authData.user.id);
+                throw profileError;
+            }
+
             await supabase.from("health_profiles").insert({ user_id: createdUser.id });
             user = createdUser;
         } else if (user.auth_user_id) {
@@ -741,8 +848,15 @@ const googleLogin = async (req, res) => {
             authMeta = authLookup?.user?.user_metadata || {};
         }
 
-        const role = normalizedRole(authMeta.role || user.role || desiredRole);
-        const doctorProfile = role === "doctor" ? extractDoctorProfile(authMeta) : null;
+        const role = normalizedRole(user.role || authMeta.role || desiredRole);
+        if (role !== desiredRole) {
+            return res.status(403).json({
+                success: false,
+                message: `This Google account is registered as a ${role}. Choose the ${role} option.`,
+            });
+        }
+        const doctorProfile = role === "doctor" ? await getDoctorProfile(user.id, authMeta) : null;
+        const patientProfile = role === "patient" ? await getPatientProfile(user.id) : null;
         const token = signToken(user, role);
 
         return res.status(200).json({
@@ -754,6 +868,7 @@ const googleLogin = async (req, res) => {
                     authUserId: user.auth_user_id,
                     name: user.full_name,
                     fullName: user.full_name,
+                    dateOfBirth: patientProfile?.date_of_birth || user.date_of_birth || null,
                     email: user.email,
                     role,
                     doctorProfile,
@@ -781,7 +896,7 @@ const getCurrentUser = async (req, res) => {
         const userId = req.user.userId || req.user.id;
         const { data: user, error } = await supabase
             .from("users")
-            .select("id, auth_user_id, full_name, email, phone")
+            .select("id, auth_user_id, full_name, email, phone, date_of_birth")
             .eq("id", userId)
             .maybeSingle();
 
@@ -794,6 +909,10 @@ const getCurrentUser = async (req, res) => {
             });
         }
 
+        const patientProfile = normalizedRole(req.user.role) === "patient"
+            ? await getPatientProfile(user.id)
+            : null;
+
         return res.status(200).json({
             success: true,
             data: {
@@ -802,6 +921,7 @@ const getCurrentUser = async (req, res) => {
                     authUserId: user.auth_user_id,
                     name: user.full_name,
                     fullName: user.full_name,
+                    dateOfBirth: patientProfile?.date_of_birth || user.date_of_birth || null,
                     email: user.email,
                     phone: user.phone,
                     role: normalizedRole(req.user.role),

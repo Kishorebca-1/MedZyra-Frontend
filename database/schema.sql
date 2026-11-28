@@ -38,6 +38,25 @@ create table if not exists public.health_profiles (
     constraint health_profiles_weight_range check (weight_kg is null or weight_kg between 2 and 400)
 );
 
+create table if not exists public.patient_profiles (
+    user_id uuid primary key references public.users(id) on delete cascade,
+    date_of_birth date,
+    gender text,
+    blood_group text,
+    city text,
+    emergency_contact text,
+    created_at timestamptz not null default now()
+);
+
+create table if not exists public.doctor_profiles (
+    user_id uuid primary key references public.users(id) on delete cascade,
+    specialty text,
+    license_number text,
+    clinic_name text,
+    room_number text,
+    created_at timestamptz not null default now()
+);
+
 -- Email OTPs are hashed in the backend. This table is private to the server.
 create table if not exists public.email_otps (
     id uuid primary key default gen_random_uuid(),
@@ -56,9 +75,8 @@ create table if not exists public.health_interviews (
     user_id uuid not null references public.users(id) on delete cascade,
     language text not null default 'en' check (language in ('en', 'hi', 'bn', 'ne')),
     status text not null default 'active'
-        check (status in ('active', 'staff_assistance', 'urgent', 'completed')),
+        check (status in ('active', 'completed')),
     current_question text,
-    red_flag_detected boolean not null default false,
     created_at timestamptz not null default now(),
     completed_at timestamptz
 );
@@ -84,7 +102,6 @@ create table if not exists public.health_assessments (
     summary text not null,
     possible_conditions jsonb not null default '[]'::jsonb,
     recommended_doctor text,
-    red_flags jsonb not null default '[]'::jsonb,
     next_step text,
     created_at timestamptz not null default now()
 );
@@ -145,6 +162,8 @@ create index if not exists patient_shares_doctor_active_idx
 -- unless you intentionally add direct browser-to-database access.
 alter table public.users enable row level security;
 alter table public.health_profiles enable row level security;
+alter table public.patient_profiles enable row level security;
+alter table public.doctor_profiles enable row level security;
 alter table public.email_otps enable row level security;
 alter table public.health_interviews enable row level security;
 alter table public.health_interview_answers enable row level security;
@@ -160,7 +179,7 @@ values (
     'medical-documents',
     false,
     10485760,
-    array['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+    array['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf']
 )
 on conflict (id) do update set
     name = excluded.name,

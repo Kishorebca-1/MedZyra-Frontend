@@ -20,7 +20,24 @@ async function getHealthProfile(userId) {
     return data || null;
 }
 
+async function getPatientProfile(userId) {
+    const { data, error } = await supabase
+        .from("patient_profiles")
+        .select("date_of_birth, gender, blood_group, city, emergency_contact")
+        .eq("user_id", userId)
+        .maybeSingle();
+    if (error) throw error;
+    return data || null;
+}
+
 const isEmail = (identifier) => identifier.includes("@");
+const normalizeRole = (role) => String(role || "patient").trim().toLowerCase() === "doctor" ? "doctor" : "patient";
+const requestedRoleError = (user, requestedRole) => {
+    const actualRole = normalizeRole(user.role);
+    return requestedRole && normalizeRole(requestedRole) !== actualRole
+        ? `This account is registered as a ${actualRole}. Choose the ${actualRole} sign-in option.`
+        : null;
+};
 
 const normalizeIdentifier = (identifier) => {
     const value = identifier.trim();
@@ -46,7 +63,7 @@ const normalizeIdentifier = (identifier) => {
 
 const sendOTP = async (req, res) => {
     try {
-        const { identifier } = req.body;
+        const { identifier, role: requestedRole } = req.body;
 
         if (!identifier) {
             return res.status(400).json({
@@ -69,7 +86,7 @@ const sendOTP = async (req, res) => {
             error: userError
         } = await supabase
             .from("users")
-            .select("id, auth_user_id, full_name, email")
+            .select("id, auth_user_id, full_name, email, role")
             .eq(contact.type, contact.value)
             .maybeSingle();
 
@@ -89,6 +106,9 @@ const sendOTP = async (req, res) => {
                 message: "User not found. Please register first."
             });
         }
+
+        const roleError = requestedRoleError(user, requestedRole);
+        if (roleError) return res.status(403).json({ success: false, message: roleError });
 
         // ==========================================
         // CHECK AUTH LINK
@@ -179,7 +199,8 @@ const verifyOTP = async (req, res) => {
     try {
         const {
             identifier,
-            otp
+            otp,
+            role: requestedRole,
         } = req.body;
 
         if (!identifier || !otp) {
@@ -234,6 +255,9 @@ const verifyOTP = async (req, res) => {
                 });
             }
 
+            const roleError = requestedRoleError(user, requestedRole);
+            if (roleError) return res.status(403).json({ success: false, message: roleError });
+
             if (!process.env.JWT_SECRET) {
                 return res.status(500).json({
                     success: false,
@@ -253,6 +277,7 @@ const verifyOTP = async (req, res) => {
             );
 
             const healthProfile = await getHealthProfile(user.id);
+            const patientProfile = user.role === "patient" ? await getPatientProfile(user.id) : null;
 
             return res.json({
                 success: true,
@@ -261,6 +286,7 @@ const verifyOTP = async (req, res) => {
                     userId: user.id,
                     authUserId: user.auth_user_id,
                     fullName: user.full_name,
+                    dateOfBirth: patientProfile?.date_of_birth || user.date_of_birth || null,
                     email: user.email,
                     phone: user.phone,
                     role: user.role || "patient",
@@ -321,6 +347,9 @@ const verifyOTP = async (req, res) => {
             });
         }
 
+        const roleError = requestedRoleError(user, requestedRole);
+        if (roleError) return res.status(403).json({ success: false, message: roleError });
+
         if (!process.env.JWT_SECRET) {
             return res.status(500).json({
                 success: false,
@@ -340,6 +369,8 @@ const verifyOTP = async (req, res) => {
         );
 
         const healthProfile = await getHealthProfile(user.id);
+        const role = user.role || data.user.user_metadata?.role || "patient";
+        const patientProfile = role === "patient" ? await getPatientProfile(user.id) : null;
 
         // ==========================================
         // LOGIN SUCCESS
@@ -352,9 +383,10 @@ const verifyOTP = async (req, res) => {
                 userId: user.id,
                 authUserId: authUserId,
                 fullName: user.full_name,
+                dateOfBirth: patientProfile?.date_of_birth || user.date_of_birth || null,
                 email: user.email,
                 phone: user.phone,
-                role: user.role || data.user.user_metadata?.role || "patient",
+                role,
                 healthProfile,
                 accessToken,
                 refreshToken: null

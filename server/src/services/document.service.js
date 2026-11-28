@@ -1,5 +1,5 @@
 const supabase = require("../config/supabase");
-const { extractOcrDetails } = require("./ocr.service");
+const { extractDocumentDetails } = require("./ocr.service");
 const Groq = require("groq-sdk");
 
 const SUPPORTED_LANGUAGES = {
@@ -72,6 +72,7 @@ function buildPoorQualityFallback(ocrDetails, language = "en", extractedText = "
             report_date: "Not mentioned",
             facility_name: "Not mentioned",
             patient_name: "Not mentioned",
+            patient_age: "Not mentioned",
             doctor_name: "Not mentioned",
             extraction_quality: "poor",
         },
@@ -181,6 +182,7 @@ function normalizeStructuredAnalysis(raw, ocrDetails = null, language = "en") {
     const reportDate = raw?.report_date || (overviewObj.report_date && overviewObj.report_date !== "Not mentioned" ? overviewObj.report_date : null);
     const facilityName = asCleanString(overviewObj.facility_name, "Not mentioned");
     const patientName = asCleanString(overviewObj.patient_name, "Not mentioned");
+    const patientAge = asCleanString(overviewObj.patient_age, "Not mentioned");
     const doctorName = asCleanString(overviewObj.doctor_name, "Not mentioned");
     const documentSummary = asCleanString(
         raw?.document_summary || raw?.summary,
@@ -238,6 +240,7 @@ function normalizeStructuredAnalysis(raw, ocrDetails = null, language = "en") {
             report_date: reportDate || "Not mentioned",
             facility_name: facilityName,
             patient_name: patientName,
+            patient_age: patientAge,
             doctor_name: doctorName,
             extraction_quality: ocrStatus,
         },
@@ -306,19 +309,16 @@ async function processDocument(documentId, userId, options = {}) {
     );
 
     // 4. Check file type
-    if (
-        document.file_type !== "image/jpeg" &&
-        document.file_type !== "image/jpg" &&
-        document.file_type !== "image/png" &&
-        document.file_type !== "image/webp"
-    ) {
+    const supportedImageType = ["image/jpeg", "image/jpg", "image/png", "image/webp"]
+        .includes(document.file_type);
+    if (!supportedImageType && document.file_type !== "application/pdf") {
         throw new Error(
-            "OCR currently supports image documents only"
+            "This document type is not supported. Upload a JPG, PNG, WEBP image or PDF."
         );
     }
 
-    // 5. Extract text & quality metadata using OCR (separated from AI interpretation)
-    const ocrDetails = await extractOcrDetails(fileBuffer);
+    // 5. Extract embedded PDF text or OCR the document pages.
+    const ocrDetails = await extractDocumentDetails(fileBuffer, document.file_type);
     const extractedText = ocrDetails.text;
 
     let structuredAnalysis;
@@ -406,6 +406,8 @@ async function processDocument(documentId, userId, options = {}) {
             confidence: ocrDetails.confidence,
             uncertainSections: ocrDetails.uncertainSections,
             stats: ocrDetails.stats,
+            method: ocrDetails.extractionMethod || "image_ocr",
+            pagesProcessed: ocrDetails.pagesProcessed || null,
         },
         summary: analysis.summary,
         structuredAnalysis,
@@ -454,7 +456,7 @@ CRITICAL RULES:
 3. Preserve exact numbers, decimal points, negative signs, units, and printed reference ranges.
 4. Do NOT silently "fix" unclear OCR text. If a section or number looks garbled, truncated, or ambiguous, list it in extraction_quality.uncertain_sections and important_observations, and set its status to "Unable to determine" or value to null.
 4b. PARTIAL OR LOW-CLARITY OCR: Even if OCR quality is poor or parts of the text are noisy/incomplete, ALWAYS process and summarize whatever readable medical information IS present, and set "quality_warning" with a clear warning explaining that only partial/readable data was processed and uncertain parts should be checked against the original document.
-5. Do NOT confuse patient metadata (name, age, ID, lab address) with clinical findings.
+5. Do NOT confuse patient metadata (name, age, ID, lab address) with clinical findings. Extract the patient's name and age only when explicitly printed; use "Not mentioned" when absent. Do not calculate or guess age from a date.
 6. Do NOT merge separate test rows into one finding.
 7. MEDICAL SAFETY:
    - Never diagnose diseases, prescribe medications, or recommend changing dosages.
@@ -479,6 +481,7 @@ JSON SCHEMA:
     "report_date": "string or Not mentioned",
     "facility_name": "string or Not mentioned",
     "patient_name": "string or Not mentioned",
+    "patient_age": "age exactly as printed (including units) or Not mentioned",
     "doctor_name": "string or Not mentioned",
     "extraction_quality": "good | fair | poor"
   },

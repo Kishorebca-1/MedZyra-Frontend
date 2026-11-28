@@ -1,16 +1,16 @@
 const path = require("path");
 const multer = require("multer");
 const supabase = require("../config/supabase");
-const { extractOcrDetails } = require("../services/ocr.service");
+const { extractDocumentDetails } = require("../services/ocr.service");
 const { processDocument } = require("../services/document.service");
 
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 10 * 1024 * 1024 },
     fileFilter: (req, file, callback) => {
-        const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
+        const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"];
         if (!allowedTypes.includes(file.mimetype)) {
-            return callback(new Error("Only JPG, PNG and WEBP images are supported"));
+            return callback(new Error("Upload a JPG, PNG, WEBP image or PDF"));
         }
         callback(null, true);
     }
@@ -23,16 +23,18 @@ function getUserId(req) {
 async function analyzeDocument(req, res) {
     try {
         if (!req.file) {
-            return res.status(400).json({ success: false, message: "A document image is required" });
+            return res.status(400).json({ success: false, message: "A medical document image or PDF is required" });
         }
 
-        const ocrDetails = await extractOcrDetails(req.file.buffer);
+        const ocrDetails = await extractDocumentDetails(req.file.buffer, req.file.mimetype);
         const extractedText = ocrDetails.text.trim();
         const ocrQuality = {
             status: ocrDetails.qualityStatus,
             confidence: ocrDetails.confidence,
             uncertainSections: ocrDetails.uncertainSections,
             stats: ocrDetails.stats,
+            method: ocrDetails.extractionMethod || "image_ocr",
+            pagesProcessed: ocrDetails.pagesProcessed || null,
         };
         return res.json({
             success: true,
@@ -52,6 +54,9 @@ async function analyzeDocument(req, res) {
 async function uploadDocument(req, res) {
     try {
         if (!req.file) return res.status(400).json({ success: false, message: "Please upload a document" });
+        if (req.file.mimetype === "application/pdf" && !req.file.buffer.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+            return res.status(400).json({ success: false, message: "The selected file is not a valid PDF" });
+        }
         const userId = getUserId(req);
         const extension = path.extname(req.file.originalname);
         const filePath = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}${extension}`;

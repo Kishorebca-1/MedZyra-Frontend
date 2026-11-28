@@ -48,6 +48,21 @@ function Icon({ name, size = 20 }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>
 }
 
+function calculateAge(dateOfBirth) {
+  if (!dateOfBirth) return null
+  const birthDate = new Date(`${String(dateOfBirth).slice(0, 10)}T00:00:00`)
+  if (Number.isNaN(birthDate.getTime())) return null
+
+  const today = new Date()
+  let age = today.getFullYear() - birthDate.getFullYear()
+  const birthdayHasPassed = today.getMonth() > birthDate.getMonth() ||
+    (today.getMonth() === birthDate.getMonth() && today.getDate() >= birthDate.getDate())
+  if (!birthdayHasPassed) age -= 1
+  if (age < 0 || age > 125) return null
+  if (age === 0) return 'Under 1 year'
+  return `${age} ${age === 1 ? 'year' : 'years'}`
+}
+
 const steps = [
   { key: 'scan', label: 'Connect' },
   { key: 'interview', label: 'Interview' },
@@ -263,6 +278,7 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
   const [googleClientId, setGoogleClientId] = useState('')
   const [googleReady, setGoogleReady] = useState(false)
   const googleButtonRef = useRef(null)
+  const authFormRef = useRef(null)
   const [timelineSummary, setTimelineSummary] = useState(null)
   const [timelineEvents, setTimelineEvents] = useState([])
   const [interviewSession, setInterviewSession] = useState(null)
@@ -327,7 +343,24 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
           setAuthNotice('')
           setIsPending(true)
           try {
-            const result = await loginWithGoogle(response?.credential, authRole)
+            const authFormData = new FormData(authFormRef.current || undefined)
+            const doctorProfile = authRole === 'doctor' && authMode === 'create'
+              ? {
+                  specialty: String(authFormData.get('specialty') || '').trim(),
+                  licenseNumber: String(authFormData.get('licenseNumber') || '').trim(),
+                  clinicName: String(authFormData.get('clinicName') || '').trim(),
+                  roomNumber: String(authFormData.get('roomNumber') || '').trim(),
+                }
+              : null
+            if (authMode === 'create' && authRole === 'doctor' && (!doctorProfile.specialty || !doctorProfile.licenseNumber || !doctorProfile.clinicName)) {
+              setAuthError('Enter your specialty, license number, and clinic name before signing up with Google.')
+              return
+            }
+            const result = await loginWithGoogle(response?.credential, authRole, {
+              mode: authMode,
+              fullName: String(authFormData.get('fullName') || '').trim(),
+              doctorProfile,
+            })
             if (!result.ok) {
               setAuthError(result.error)
               return
@@ -670,7 +703,7 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
 
         if (!otpSent) {
           const identifier = String(formData.get('identifier') || '').trim()
-          const res = await sendPatientOtp(identifier)
+          const res = await sendPatientOtp(identifier, authRole)
           if (!res.ok) {
             setAuthError(res.error)
             return
@@ -924,7 +957,7 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
               <button type="button" onClick={() => { setAuthMode('create'); setAuthError(''); setAuthNotice(''); setOtpSent(false) }} className={`h-10 flex-1 rounded-lg text-xs font-bold transition ${authMode === 'create' ? 'bg-white text-[#1A3B34] shadow-sm' : 'text-[#5A7870]'}`}>Create account</button>
             </div>
 
-            <form onSubmit={submitAuth} className="mt-6 space-y-4">
+            <form ref={authFormRef} onSubmit={submitAuth} className="mt-6 space-y-4">
               {authMode === 'login' ? (
                 loginMethod === 'password' ? (
                   <>
@@ -1308,10 +1341,10 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
             <div className="mt-8 rounded-[26px] border border-[#E2EDEA] bg-white p-6 sm:p-7 shadow-[0_14px_40px_rgba(26,59,52,.06)]">
               <button type="button" onClick={() => fileInput.current?.click()} className="group flex w-full flex-col items-center rounded-2xl border-2 border-dashed border-[#A6D4C6] bg-[#F4F9F7] px-6 py-10 card-lift hover:border-[#0D7A63] hover:bg-[#EBF5F2]">
                 <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#DCF0EA] text-[#0D7A63] transition group-hover:scale-105"><Icon name="upload" size={22}/></span>
-                <span className="mt-3.5 text-sm font-bold text-[#1A3B34]">Choose medical report images</span>
-                <span className="mt-1 text-[11px] text-[#5A7870]">JPG, PNG or WEBP · Up to 10 MB each</span>
+                <span className="mt-3.5 text-sm font-bold text-[#1A3B34]">Choose medical documents</span>
+                <span className="mt-1 text-[11px] text-[#5A7870]">JPG, PNG, WEBP or PDF · Up to 10 MB each · First 10 PDF pages are analyzed</span>
               </button>
-              <input ref={fileInput} className="hidden" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={event => {
+              <input ref={fileInput} className="hidden" type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" onChange={event => {
                 const chosen = Array.from(event.target.files ?? [])
                 const duplicates = chosen.filter((file) =>
                   savedDocuments.some((document) => document.file_name === file.name && Number(document.file_size) === file.size) ||
@@ -1415,13 +1448,14 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
                     const realOcr = ocrResults[file]
                     const qualityStatus = realOcr?.ocrQuality?.status || realOcr?.structuredAnalysis?.extraction_quality?.status
                     const qualityConf = realOcr?.ocrQuality?.confidence
+                    const extractionLabel = realOcr?.ocrQuality?.method === 'pdf_text' ? 'PDF text' : 'OCR'
                     return (
                       <div key={`${file}-ocr-${index}`} className="rounded-xl border border-[#EDF3F1] bg-[#F8FAFA] p-3.5">
                         <div className="flex items-center gap-2">
                           <span className="text-[#0D7A63]"><Icon name="file" size={15}/></span>
                           <p className="min-w-0 flex-1 truncate text-xs font-bold text-[#1A3B34]">{file}</p>
                           <span className={`rounded-full px-2.5 py-0.5 text-[9px] font-bold ${realOcr?.error ? 'bg-[#FEF0EE] text-[#9B2C2C]' : qualityStatus === 'poor' ? 'bg-[#FEF4E5] text-[#8A5D19]' : 'bg-[#E0F4EC] text-[#156B4A]'}`}>
-                            {realOcr?.error ? 'Failed' : qualityStatus ? `OCR: ${qualityStatus}${qualityConf !== null && qualityConf !== undefined ? ` (${qualityConf}%)` : ''}` : realOcr ? 'Processed' : 'Not processed'}
+                            {realOcr?.error ? 'Failed' : qualityStatus ? `${extractionLabel}: ${qualityStatus}${qualityConf !== null && qualityConf !== undefined ? ` (${qualityConf}%)` : ''}` : realOcr ? 'Processed' : 'Not processed'}
                           </span>
                         </div>
                         {realOcr?.error && <p className="mt-2 text-[11px] text-[#9B2C2C]">{realOcr.error}</p>}
@@ -1631,6 +1665,16 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
           const rxCount = completedOcrList.filter(({ res }) =>
             /prescription|rx|medication/i.test(res?.structuredAnalysis?.document_type || '')
           ).length
+          const documentOverview = completedOcrList
+            .map(({ res }) => res?.structuredAnalysis?.document_overview || {})
+          const documentPatientName = documentOverview
+            .map((overview) => overview.patient_name)
+            .find((name) => name && !/^not mentioned$/i.test(String(name).trim()))
+          const documentPatientAge = documentOverview
+            .map((overview) => overview.patient_age)
+            .find((age) => age && !/^not mentioned$/i.test(String(age).trim()))
+          const patientName = documentPatientName || authUser?.fullName || 'Not provided'
+          const patientAge = calculateAge(authUser?.dateOfBirth) || documentPatientAge || 'Not provided'
           const langLabel = documentLanguage === 'bn' ? 'বাংলা (Bengali)' : documentLanguage === 'hi' ? 'हिन्दी (Hindi)' : 'English'
           const storyParts = []
           if (interviewAssessment?.summary) storyParts.push(interviewAssessment.summary)
@@ -1682,8 +1726,8 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
                 </div>
                 <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   {[
-                    ['Patient Name', authUser?.fullName || 'Not provided'],
-                    ['Age', interviewAssessment?.age || 'Not provided'],
+                    ['Patient Name', patientName],
+                    ['Age', patientAge],
                     ['Role', 'Patient'],
                     ['Selected Language', langLabel],
                   ].map(([label, val]) => (
@@ -1693,6 +1737,7 @@ export default function MedZyraWorkflow({ initialUser, initialScreen = 'landing'
                     </div>
                   ))}
                 </div>
+                <p className="mt-3 text-[10px] leading-4 text-[#7A9A92]">Name comes from your account. Age comes from your profile date of birth, or from an age explicitly printed on an analyzed document.</p>
               </article>
 
               {/* Card 2: AI Generated Overview - Your Health Story */}

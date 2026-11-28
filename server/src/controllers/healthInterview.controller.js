@@ -89,19 +89,8 @@ async function sendHealthInterviewAnswer(req, res) {
             questionId,
             questionText,
             answer,
-            language,
-            redFlagDecision
+            language
         } = req.body;
-
-
-        if (redFlagDecision &&
-            !["continue", "other_staff", "alert_clinical_staff"].includes(redFlagDecision)) {
-
-            return res.status(400).json({
-                success: false,
-                message: "Invalid red-flag decision"
-            });
-        }
 
 
         if (!interviewId) {
@@ -117,7 +106,7 @@ async function sendHealthInterviewAnswer(req, res) {
         }
 
 
-        if (!questionId && !redFlagDecision) {
+        if (!questionId) {
 
             return res.status(400).json({
 
@@ -130,8 +119,7 @@ async function sendHealthInterviewAnswer(req, res) {
         }
 
 
-        if (!redFlagDecision &&
-            (!answer || !String(answer).trim())) {
+        if (!answer || !String(answer).trim()) {
 
             return res.status(400).json({
 
@@ -175,9 +163,7 @@ async function sendHealthInterviewAnswer(req, res) {
                     answer ? String(answer).trim() : "",
 
                 language:
-                    language || "en",
-
-                redFlagDecision
+                    language || "en"
 
             });
 

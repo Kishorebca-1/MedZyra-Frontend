@@ -17,6 +17,7 @@ function normalizeUser(data, fallbackRole = 'patient') {
     email: userObj.email || '',
     phone: userObj.phone || '',
     fullName: userObj.fullName || userObj.name || userObj.full_name || (rawRole === 'doctor' ? 'Doctor' : 'Patient'),
+    dateOfBirth: userObj.dateOfBirth || userObj.date_of_birth || null,
     role: rawRole === 'doctor' ? 'doctor' : 'patient',
     doctorProfile: userObj.doctorProfile || data?.doctorProfile || null,
     healthProfile: data?.healthProfile || null,
@@ -53,7 +54,7 @@ export async function loginPatient(formData, expectedRole = 'patient') {
   try {
     const payload = await apiRequest('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, role: expectedRole }),
     })
     const user = normalizeUser(payload.data, expectedRole)
     setAccessToken(payload.data?.accessToken || payload.data?.token || '')
@@ -98,7 +99,7 @@ export async function resetPatientPassword(token, password) {
   }
 }
 
-export async function sendPatientOtp(identifier) {
+export async function sendPatientOtp(identifier, role = 'patient') {
   const clean = String(identifier || '').trim()
   if (!clean) {
     return { ok: false, error: 'Enter your email address or phone number with country code.' }
@@ -107,7 +108,7 @@ export async function sendPatientOtp(identifier) {
   try {
     const payload = await apiRequest('/api/auth/send-otp', {
       method: 'POST',
-      body: JSON.stringify({ identifier: clean }),
+      body: JSON.stringify({ identifier: clean, role }),
     })
     return { ok: true, message: payload.message || 'OTP sent!' }
   } catch (error) {
@@ -125,7 +126,7 @@ export async function verifyPatientOtp(identifier, otp, role = 'patient') {
   try {
     const payload = await apiRequest('/api/auth/verify-otp', {
       method: 'POST',
-      body: JSON.stringify({ identifier: cleanIdentifier, otp: cleanOtp }),
+      body: JSON.stringify({ identifier: cleanIdentifier, otp: cleanOtp, role }),
     })
     const user = normalizeUser(payload.data, role)
     setAccessToken(payload.data?.accessToken || payload.data?.token || '')
@@ -197,7 +198,7 @@ export async function getGoogleClientId() {
   }
 }
 
-export async function loginWithGoogle(credential, role = 'patient') {
+export async function loginWithGoogle(credential, role = 'patient', { mode = 'login', fullName = '', doctorProfile = null } = {}) {
   if (!credential) {
     return { ok: false, error: 'Google sign-in did not return a credential.' }
   }
@@ -205,7 +206,7 @@ export async function loginWithGoogle(credential, role = 'patient') {
   try {
     const payload = await apiRequest('/api/auth/google', {
       method: 'POST',
-      body: JSON.stringify({ credential, role }),
+      body: JSON.stringify({ credential, role, mode, fullName, doctorProfile }),
     })
     const user = normalizeUser(payload.data, role)
     setAccessToken(payload.data?.accessToken || payload.data?.token || '')

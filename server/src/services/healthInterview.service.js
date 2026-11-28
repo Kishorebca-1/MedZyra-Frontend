@@ -1,7 +1,6 @@
 // services/healthInterview.service.js
 
 const supabase = require("../config/supabase");
-const { checkRedFlags } = require("./redFlag.service");
 const { healthAIAgent } = require("./healthAI.service");
 
 
@@ -294,9 +293,7 @@ async function processAnswer({
 
     answer,
 
-    language = "en",
-
-    redFlagDecision
+    language = "en"
 
 }) {
 
@@ -312,7 +309,7 @@ async function processAnswer({
     }
 
 
-    if (!questionId && !redFlagDecision) {
+    if (!questionId) {
 
         throw new Error(
             "Question ID is required"
@@ -320,8 +317,7 @@ async function processAnswer({
     }
 
 
-    if (!redFlagDecision &&
-        (!answer || !String(answer).trim())) {
+    if (!answer || !String(answer).trim()) {
 
         throw new Error(
             "Answer is required"
@@ -332,13 +328,6 @@ async function processAnswer({
     if (!LANGUAGE_NAMES[language]) {
 
         language = "en";
-    }
-
-
-    if (redFlagDecision &&
-        !["continue", "other_staff", "alert_clinical_staff"].includes(redFlagDecision)) {
-
-        throw new Error("Invalid red-flag decision");
     }
 
 
@@ -376,70 +365,6 @@ async function processAnswer({
 
 
     /* =====================================================
-       RED FLAG DECISION
-    ===================================================== */
-
-    if (["other_staff", "alert_clinical_staff"].includes(redFlagDecision)) {
-
-        await supabase
-            .from("health_interviews")
-            .update({ status: "staff_assistance" })
-            .eq("id", interviewId);
-
-        return {
-            type: "redirect",
-            redFlag: true,
-            conversationOpen: false,
-            destination: "upload",
-            redirectTo: "/upload",
-            message: "Please upload your health documents for staff assistance."
-        };
-    }
-
-
-    if (redFlagDecision === "continue") {
-
-        await supabase
-            .from("health_interviews")
-            .update({ status: "active" })
-            .eq("id", interviewId);
-
-        const answers = await getAnswers(interviewId);
-        const next = await healthAIAgent({
-            language,
-            conversation: buildConversation(answers),
-            acknowledgeRedFlag: true
-        });
-
-        if (next.action === "ask_question") {
-            return {
-                type: "question",
-                redFlag: true,
-                assisted: true,
-                conversationOpen: true,
-                question: {
-                    id: next.questionId,
-                    type: next.type || "text",
-                    text: next.question,
-                    options: next.options || undefined
-                },
-                answeredCount: answers.length
-            };
-        }
-
-        return {
-            type: "continued",
-            redFlag: true,
-            assisted: true,
-            conversationOpen: true,
-            message: "You can continue the health interview with assistance.",
-            currentQuestion: interview.current_question,
-            next
-        };
-    }
-
-
-    /* =====================================================
        CHECK STATUS
     ===================================================== */
 
@@ -454,17 +379,6 @@ async function processAnswer({
 
         };
     }
-
-
-    /* =====================================================
-       SAFETY CHECK FIRST
-    ===================================================== */
-
-    const redFlagResult =
-        checkRedFlags(
-            questionId,
-            answer
-        );
 
 
     /* =====================================================
@@ -501,63 +415,6 @@ async function processAnswer({
         answer
 
     );
-
-
-    /* =====================================================
-       RED FLAG DETECTED
-    ===================================================== */
-
-    if (redFlagResult.detected) {
-
-        await supabase
-
-            .from("health_interviews")
-
-            .update({
-
-                red_flag_detected:
-                    true,
-
-                status:
-                    "urgent"
-
-            })
-
-            .eq(
-                "id",
-                interviewId
-            );
-
-
-        return {
-
-            type: "redFlag",
-
-            redFlag: true,
-            conversationOpen: false,
-            requiresDecision: true,
-
-            actions: [
-                {
-                    id: "continue",
-                    label: "Continue with assistance"
-                },
-                {
-                    id: "alert_clinical_staff",
-                    label: "Alert clinical staff",
-                    destination: "upload",
-                    redirectTo: "/upload"
-                }
-            ],
-
-            message:
-                redFlagResult.message,
-
-            reason:
-                redFlagResult.reason
-
-        };
-    }
 
 
     /* =====================================================
@@ -618,72 +475,6 @@ async function processAnswer({
             2
         )
     );
-
-
-    /* =====================================================
-       AI RED FLAG RESPONSE
-    ===================================================== */
-
-    if (
-        next.action ===
-        "red_flag"
-    ) {
-
-        await supabase
-
-            .from("health_interviews")
-
-            .update({
-
-                red_flag_detected:
-                    true,
-
-                status:
-                    "urgent"
-
-            })
-
-            .eq(
-                "id",
-                interviewId
-            );
-
-        return {
-
-            type: "redFlag",
-
-            redFlag: true,
-            conversationOpen: false,
-            requiresDecision: true,
-
-            actions: [
-                {
-                    id: "continue",
-                    label: "Continue with assistance"
-                },
-                {
-                    id: "alert_clinical_staff",
-                    label: "Alert clinical staff",
-                    destination: "upload",
-                    redirectTo: "/upload"
-                }
-            ],
-
-            message:
-                next.message ||
-                "Your symptoms may require urgent medical attention.",
-
-            instruction:
-                next.instruction ||
-                "Please seek emergency medical care now.",
-
-            reason:
-                next.disclaimer ||
-                "This chatbot cannot manage medical emergencies."
-
-        };
-
-    }
 
 
     /* =====================================================
@@ -949,9 +740,6 @@ async function processAnswer({
 
                 recommended_doctor:
                     assessment.recommendedDoctor,
-
-                red_flags:
-                    []
 
             });
 

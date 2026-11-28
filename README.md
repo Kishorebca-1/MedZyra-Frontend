@@ -14,7 +14,7 @@ render.yaml   Optional Render Blueprint for the client and API services
 
 ## Run locally
 
-Use Node.js 18 or newer. Copy `client/.env.example` to `client/.env` and
+Use Node.js 22.3 or newer. Copy `client/.env.example` to `client/.env` and
 `server/.env.example` to `server/.env`, then fill in the required server values.
 Keep all secrets in `server/.env`; only public browser values belong in the
 client environment.
@@ -45,7 +45,8 @@ including the API origin for `VITE_API_BASE_URL` and the client URL for
 `FRONTEND_URL`.
 
 Apply `database/schema.sql` and then the SQL migrations as described in
-`database/README.md`. Database schema changes should be reviewed against the
+`database/README.md`. Medical documents may be JPG, PNG, WEBP, or PDF (up to 10 MB;
+the first 10 pages of a PDF are analyzed). Database schema changes should be reviewed against the
 target Supabase project before applying them.
 
 No deployment is performed by these local build or setup steps.

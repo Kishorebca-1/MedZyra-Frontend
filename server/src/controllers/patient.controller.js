@@ -18,7 +18,7 @@ async function getPatientTimeline(req, res) {
         const userId = getUserId(req);
         const [{ data: interviews, error: interviewError }, { data: documents, error: documentError }] = await Promise.all([
             supabase.from("health_interviews")
-                .select("id, language, status, current_question, red_flag_detected, created_at, completed_at")
+                .select("id, language, status, current_question, created_at, completed_at")
                 .eq("user_id", userId)
                 .order("created_at", { ascending: false }),
             supabase.from("documents")
@@ -227,7 +227,7 @@ async function getDoctorShares(req, res) {
             const [patientResult, answerResult, assessmentResult, documentResult] = await Promise.all([
                 supabase.from("users").select("full_name").eq("id", share.patient_id).maybeSingle(),
                 supabase.from("health_interview_answers").select("question_text, answer, created_at").eq("interview_id", share.interview_id).order("created_at", { ascending: true }),
-                supabase.from("health_assessments").select("summary, possible_conditions, recommended_doctor, red_flags, next_step, created_at").eq("interview_id", share.interview_id).maybeSingle(),
+                supabase.from("health_assessments").select("summary, possible_conditions, recommended_doctor, next_step, created_at").eq("interview_id", share.interview_id).maybeSingle(),
                 supabase.from("documents").select("id, file_name, file_type, status, uploaded_at, file_path").eq("user_id", share.patient_id).order("uploaded_at", { ascending: false }),
             ]);
             if (patientResult.error || answerResult.error || assessmentResult.error || documentResult.error) {

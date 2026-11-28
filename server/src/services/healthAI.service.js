@@ -4,7 +4,6 @@
    Features:
    - Maximum 8 questions
    - Early completion
-   - Red-flag / emergency detection
    - Medical-term explanations
    - Multilingual support
    - Choice questions
@@ -115,141 +114,6 @@ function getAssistantAction(message) {
     } catch (error) {
         return "";
     }
-}
-
-
-/* =========================================================
-   RED FLAG ENGINE
-   ---------------------------------------------------------
-   IMPORTANT:
-   This is intentionally deterministic.
-   Do NOT depend only on the LLM for emergency detection.
-   ========================================================= */
-
-const RED_FLAG_PATTERNS = [
-
-    /* Breathing */
-    /difficulty breathing/i,
-    /can't breathe/i,
-    /cannot breathe/i,
-    /unable to breathe/i,
-    /severe shortness of breath/i,
-    /breathing difficulty/i,
-
-    /* Chest / heart */
-    /severe chest pain/i,
-    /crushing chest pain/i,
-    /pressure in.*chest/i,
-    /tightness in.*chest/i,
-
-    /* Consciousness */
-    /unconscious/i,
-    /passed out/i,
-    /fainted/i,
-    /loss of consciousness/i,
-
-    /* Severe bleeding */
-    /vomiting blood/i,
-    /blood in vomit/i,
-    /coughing blood/i,
-    /severe bleeding/i,
-    /bleeding heavily/i,
-
-    /* Neurological emergency */
-    /face drooping/i,
-    /slurred speech/i,
-    /sudden weakness/i,
-    /sudden numbness/i,
-    /cannot move.*arm/i,
-    /cannot move.*leg/i,
-    /seizure/i,
-
-    /* Severe pain */
-    /worst pain of my life/i,
-    /unbearable pain/i,
-    /excruciating pain/i,
-
-    /* Severe allergic reaction */
-    /throat swelling/i,
-    /tongue swelling/i,
-    /face swelling.*breathing/i,
-
-    /* Mental health emergency */
-    /kill myself/i,
-    /want to die/i,
-    /suicidal/i,
-    /suicide/i,
-    /hurt myself/i,
-    /harm myself/i
-];
-
-
-function detectRedFlag(text) {
-
-    const patientText = normalizeText(text);
-
-    return RED_FLAG_PATTERNS.some(pattern =>
-        pattern.test(patientText)
-    );
-}
-
-
-/* =========================================================
-   RED FLAG RESPONSE
-   ========================================================= */
-
-function getRedFlagResponse(language = "en") {
-
-    const messages = {
-
-        en: {
-            message:
-                "🚨 Your message contains a symptom that may require urgent medical attention.",
-            instruction:
-                "Please seek emergency medical care now or contact your local emergency service. If possible, ask someone you trust to stay with you.",
-            disclaimer:
-                "This chatbot cannot diagnose or manage medical emergencies."
-        },
-
-        hi: {
-            message:
-                "🚨 आपके बताए लक्षणों में ऐसा संकेत हो सकता है जिसके लिए तुरंत चिकित्सा सहायता की आवश्यकता हो सकती है।",
-            instruction:
-                "कृपया तुरंत आपातकालीन चिकित्सा सहायता लें या स्थानीय आपातकालीन सेवा से संपर्क करें। यदि संभव हो तो किसी भरोसेमंद व्यक्ति को अपने पास रखें।",
-            disclaimer:
-                "यह चैटबॉट बीमारी का निदान या आपातकालीन स्थिति का इलाज नहीं कर सकता।"
-        },
-
-        bn: {
-            message:
-                "🚨 আপনার বলা লক্ষণগুলোর মধ্যে এমন একটি লক্ষণ থাকতে পারে যার জন্য জরুরি চিকিৎসা সহায়তা প্রয়োজন হতে পারে।",
-            instruction:
-                "দয়া করে এখনই জরুরি চিকিৎসা সহায়তা নিন অথবা স্থানীয় জরুরি পরিষেবার সাথে যোগাযোগ করুন। সম্ভব হলে আপনার পরিচিত বা বিশ্বস্ত কাউকে পাশে রাখুন।",
-            disclaimer:
-                "এই চ্যাটবট রোগ নির্ণয় বা জরুরি চিকিৎসা পরিচালনা করতে পারে না।"
-        },
-
-        ne: {
-            message:
-                "🚨 तपाईंले बताउनुभएको लक्षणमा तत्काल चिकित्सा सहायता आवश्यक पर्न सक्ने संकेत हुन सक्छ।",
-            instruction:
-                "कृपया तुरुन्त आपतकालीन चिकित्सा सहायता लिनुहोस् वा स्थानीय आपतकालीन सेवामा सम्पर्क गर्नुहोस्। सम्भव भएमा विश्वासिलो व्यक्तिलाई आफूसँग राख्नुहोस्।",
-            disclaimer:
-                "यो च्याटबटले रोगको निदान वा आपतकालीन उपचार गर्न सक्दैन।"
-        }
-
-    };
-
-    const selected =
-        messages[language] || messages.en;
-
-    return {
-        action: "red_flag",
-        severity: "emergency",
-        message: selected.message,
-        instruction: selected.instruction,
-        disclaimer: selected.disclaimer
-    };
 }
 
 
@@ -912,7 +776,6 @@ Safety rules:
 - Never tell the patient to start, stop, or change a medicine.
 - Do not invent symptoms, test results, causes, or history.
 - If the patient asks for a diagnosis or medicine, briefly explain that you cannot provide it and redirect to clarifying their symptoms or speaking with a qualified clinician.
-- If the patient reports an emergency warning sign, tell them to seek urgent medical care immediately.
 
 Conversation rules:
 - Acknowledge the patient's concern in one short sentence.
@@ -972,8 +835,7 @@ Conversation rules:
 
 async function healthAIAgent({
     language = "en",
-    conversation = [],
-    acknowledgeRedFlag = false
+    conversation = []
 }) {
 
     /* =====================================================
@@ -1033,32 +895,7 @@ async function healthAIAgent({
             : "";
 
 
-    /* =====================================================
-       RED FLAG CHECK
-       -----------------------------------------------------
-       This happens BEFORE Groq.
-       ===================================================== */
-
-    if (
-        !acknowledgeRedFlag &&
-        latestPatientMessage &&
-        detectRedFlag(
-            latestPatientMessage
-        )
-    ) {
-
-        console.log(
-            "🚨 RED FLAG DETECTED:",
-            latestPatientMessage
-        );
-
-        return getRedFlagResponse(
-            language
-        );
-    }
-
-
-    if (
+        if (
         latestPatientMessage &&
         looksLikeCompletionRequest(
             latestPatientMessage
@@ -1203,43 +1040,6 @@ ${patientAnswers.length
     }
 
 =========================================================
-RED FLAGS
-=========================================================
-
-If the patient's message indicates a possible emergency,
-DO NOT ask another question.
-
-Return:
-
-{
-    "action": "red_flag",
-    "severity": "emergency",
-    "message": "Urgent medical attention may be needed.",
-    "instruction": "Seek emergency medical care now.",
-    "disclaimer": "This chatbot cannot manage medical emergencies."
-}
-
-Possible emergency examples include:
-
-- severe chest pain
-- severe difficulty breathing
-- unconsciousness
-- fainting
-- severe bleeding
-- vomiting blood
-- coughing blood
-- seizure
-- sudden weakness
-- face drooping
-- slurred speech
-- severe allergic reaction
-- suicidal thoughts
-- immediate risk of self-harm
-- extremely severe or unbearable pain
-
-Do NOT diagnose the condition.
-
-=========================================================
 MEDICAL TERMS
 =========================================================
 
@@ -1323,9 +1123,6 @@ Return:
     "recommendedDoctor": "Healthcare professional category",
     "urgency": "routine",
     "nextStep": "Appropriate next step.",
-    "warningSigns": [
-        "Important warning signs that should prompt urgent care."
-    ],
     "disclaimer": "This is not a diagnosis."
 }
 
@@ -1344,10 +1141,6 @@ or
 or
 
 "urgent"
-
-Do NOT use "emergency" here.
-
-Emergency cases must use action "red_flag".
 
 =========================================================
 DOCTOR RECOMMENDATION
@@ -1537,7 +1330,6 @@ No explanation outside JSON.
     const validActions = [
         "ask_question",
         "complete",
-        "red_flag",
         "explain_term"
     ];
 
@@ -1552,33 +1344,6 @@ No explanation outside JSON.
                 conversation,
                 patientAnswers
             });
-    }
-
-
-    /* =====================================================
-       RED FLAG VALIDATION
-       ===================================================== */
-
-    if (
-        result.action === "red_flag"
-    ) {
-
-        result.severity =
-            "emergency";
-
-        result.message =
-            result.message ||
-            "🚨 Your symptoms may require urgent medical attention.";
-
-        result.instruction =
-            result.instruction ||
-            "Please seek emergency medical care now.";
-
-        result.disclaimer =
-            result.disclaimer ||
-            "This chatbot cannot manage medical emergencies.";
-
-        return result;
     }
 
 
@@ -1919,14 +1684,6 @@ No explanation outside JSON.
             "Consider discussing these symptoms with a healthcare professional.";
 
 
-        result.warningSigns =
-            Array.isArray(
-                result.warningSigns
-            )
-                ? result.warningSigns
-                : [];
-
-
         result.disclaimer =
             result.disclaimer ||
             "This is not a diagnosis. A healthcare professional should evaluate your symptoms.";
@@ -1982,8 +1739,7 @@ RULES:
    - routine
    - soon
    - urgent
-9. Provide warning signs that should require urgent medical attention.
-10. Keep the summary short and easy to understand.
+9. Keep the summary short and easy to understand.
 
 Return ONLY JSON:
 
@@ -1996,9 +1752,6 @@ Return ONLY JSON:
     "recommendedDoctor": "Healthcare professional",
     "urgency": "routine",
     "nextStep": "Next appropriate step",
-    "warningSigns": [
-        "Warning sign"
-    ],
     "disclaimer": "This is not a diagnosis."
 }
 
@@ -2093,14 +1846,6 @@ Return ONLY JSON:
             "Please discuss your symptoms with a healthcare professional.";
 
 
-        result.warningSigns =
-            Array.isArray(
-                result.warningSigns
-            )
-                ? result.warningSigns
-                : [];
-
-
         result.disclaimer =
             result.disclaimer ||
             "This is not a diagnosis.";
@@ -2137,14 +1882,6 @@ Return ONLY JSON:
             nextStep:
                 "Please discuss your symptoms with a healthcare professional.",
 
-            warningSigns: [
-                "Severe or rapidly worsening symptoms",
-                "Difficulty breathing",
-                "Severe chest pain",
-                "Loss of consciousness",
-                "Severe bleeding"
-            ],
-
             disclaimer:
                 "This is not a diagnosis. A healthcare professional should evaluate your symptoms."
         };
@@ -2159,6 +1896,5 @@ Return ONLY JSON:
 module.exports = {
     healthAIAgent,
     healthDiscussionAgent,
-    detectRedFlag,
     explainMedicalTerm
 };
