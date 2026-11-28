@@ -1,7 +1,7 @@
 const path = require("path");
 const multer = require("multer");
 const supabase = require("../config/supabase");
-const { extractTextFromImage } = require("../services/ocr.service");
+const { extractOcrDetails } = require("../services/ocr.service");
 const { processDocument } = require("../services/document.service");
 
 const upload = multer({
@@ -26,14 +26,22 @@ async function analyzeDocument(req, res) {
             return res.status(400).json({ success: false, message: "A document image is required" });
         }
 
-        const extractedText = (await extractTextFromImage(req.file.buffer)).trim();
+        const ocrDetails = await extractOcrDetails(req.file.buffer);
+        const extractedText = ocrDetails.text.trim();
+        const ocrQuality = {
+            status: ocrDetails.qualityStatus,
+            confidence: ocrDetails.confidence,
+            uncertainSections: ocrDetails.uncertainSections,
+            stats: ocrDetails.stats,
+        };
         return res.json({
             success: true,
             status: "completed",
             fileName: req.file.originalname,
             mimeType: req.file.mimetype,
             extractedText,
-            data: { fileName: req.file.originalname, mimeType: req.file.mimetype, extractedText }
+            ocrQuality,
+            data: { fileName: req.file.originalname, mimeType: req.file.mimetype, extractedText, ocrQuality }
         });
     } catch (error) {
         console.error("Document OCR Error:", error);
@@ -110,7 +118,8 @@ async function testOCR(req, res) {
 
 async function processUploadedDocument(req, res) {
     try {
-        const result = await processDocument(req.params.id, getUserId(req));
+        const language = req.body?.language || req.query?.language || "en";
+        const result = await processDocument(req.params.id, getUserId(req), { language });
         return res.json({ success: true, result, document: result });
     } catch (error) {
         console.error("Process Document Error:", error);

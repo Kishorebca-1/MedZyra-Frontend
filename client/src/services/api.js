@@ -102,7 +102,7 @@ export async function submitBackendInterviewAnswer(payload) {
   })
 }
 
-export async function uploadAndAnalyzeDocument(file) {
+export async function uploadAndAnalyzeDocument(file, language = 'en') {
   const uploadForm = new FormData()
   uploadForm.append('document', file)
   const uploaded = await apiRequest('/api/documents/upload', {
@@ -114,11 +114,14 @@ export async function uploadAndAnalyzeDocument(file) {
   if (!docId) throw new Error('The document upload did not return a record ID.')
   const processed = await apiRequest(`/api/documents/${docId}/process`, {
     method: 'POST',
+    body: JSON.stringify({ language }),
   })
   return {
     document: uploaded.document,
     extractedText: processed.result?.extractedText || '',
+    ocrQuality: processed.result?.ocrQuality || null,
     summary: processed.result?.summary || '',
+    structuredAnalysis: processed.result?.structuredAnalysis || processed.result?.analysis?.structured || null,
     analysis: processed.result?.analysis || null,
   }
 }

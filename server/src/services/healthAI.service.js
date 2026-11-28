@@ -20,6 +20,30 @@ const groq = new Groq({
     apiKey: process.env.GROQ_API_KEY
 });
 
+const GROQ_FALLBACK_MODELS = [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b"
+];
+
+async function createChatCompletionWithFallback(params) {
+    const preferred = params?.model ? [params.model, ...GROQ_FALLBACK_MODELS.filter(m => m !== params.model)] : GROQ_FALLBACK_MODELS;
+    let lastError;
+    for (const model of preferred) {
+        try {
+            return await groq.chat.completions.create({ ...params, model });
+        } catch (err) {
+            lastError = err;
+            const status = err?.status || err?.statusCode;
+            const code = err?.error?.error?.code || err?.error?.code;
+            const isRetryable = status === 429 || status === 503 || code === "rate_limit_exceeded" || code === "model_not_found";
+            if (!isRetryable) throw err;
+            console.warn(`⚠️ Groq model ${model} unavailable (${status || code}), trying fallback...`);
+        }
+    }
+    throw lastError;
+}
+
 
 /* =========================================================
    CONFIGURATION
@@ -413,7 +437,7 @@ ${term}
     try {
 
         const response =
-            await groq.chat.completions.create({
+            await createChatCompletionWithFallback({
 
                 model: "openai/gpt-oss-120b",
 
@@ -873,7 +897,7 @@ async function healthDiscussionAgent({
     }
 
     const languageName = LANGUAGE_NAMES[language] || "English";
-    const response = await groq.chat.completions.create({
+    const response = await createChatCompletionWithFallback({
         model: "openai/gpt-oss-120b",
         messages: [
             {
@@ -1405,7 +1429,7 @@ No explanation outside JSON.
     try {
 
         response =
-            await groq.chat.completions.create({
+            await createChatCompletionWithFallback({
 
                 model:
                     "openai/gpt-oss-120b",
@@ -1984,7 +2008,7 @@ Return ONLY JSON:
     try {
 
         const response =
-            await groq.chat.completions.create({
+            await createChatCompletionWithFallback({
 
                 model:
                     "openai/gpt-oss-120b",
